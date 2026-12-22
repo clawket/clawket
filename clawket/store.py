@@ -12,7 +12,7 @@ def overlaps(a, b):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def connect(root):
+def data_dir(root):
     base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     folder = base / "clawket-v4"
     if not folder.is_absolute() or folder.resolve() != folder or overlaps(folder, root):
@@ -21,6 +21,11 @@ def connect(root):
     info = folder.stat()
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise ValueError("unsafe data directory permissions")
+    return folder
+
+
+def connect(root):
+    folder = data_dir(root)
     path = folder / "state.sqlite"
     if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
         raise ValueError("unsafe database path")

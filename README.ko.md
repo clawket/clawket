@@ -49,6 +49,19 @@ python3 -m clawket status /absolute/project
 
 함께 검증할 수 있는 작은 변경은 한 단계로 묶으세요. 새 세션을 여는 비용이 더 클 수 있고 제공자 캐시가 초기화된다는 보장도 없습니다. status의 `reported_usage.input`은 캐시 입력을 포함합니다. `cached`를 다시 더하지 마세요. 중단된 호출이나 호스트가 수치를 제공하지 않은 호출은 집계가 불완전할 수 있습니다.
 
+### cmux에서 실행하기
+
+`run`이나 `resume`에 `--terminal cmux`를 붙이면 포커스를 옮기지 않고 새 워크스페이스 하나를 엽니다. 모든 후속 세션은 그 안에서 순서대로 실행합니다.
+
+```sh
+python3 -m clawket run /absolute/task.json --approve DIGEST --terminal cmux
+python3 -m clawket status /absolute/project
+```
+
+반환되는 작업 ID는 실행권을 확보했다는 뜻입니다. 종료 여부는 status에서 확인하세요. 호출한 터미널의 CLI 경로를 고정하고 새 창의 워크스페이스·터미널 ID와 호스트 프로필 경로, 주요 인증 환경 설정을 대조합니다. 로그인된 계정 자체의 신원은 확인하지 않습니다. cmux 응답이 불명확하면 자동 재시도하지 않습니다. 새 창과 작업 상태를 먼저 확인하세요. Orca나 일반 터미널에서는 해당 창에서 옵션 없이 실행합니다.
+
+### 중지와 재개
+
 - `review` 상태에서는 실제 변경을 확인한 뒤 plan을 다시 실행합니다. 승인할 때만 `python3 -m clawket review /absolute/task.json --approve NEW_DIGEST`를 실행합니다. 작업 JSON에 별도의 신뢰할 수 있는 검사 파일을 `review`로 지정하면 최종 반영 전에 해당 검사를 수행합니다. 저장소에서 요구하는 독립 리뷰는 그대로 유지합니다.
 - `paused` 상태에서는 원인을 확인하고 새 계획을 검토한 뒤 run 대신 resume을 실행합니다. 관련 파일이 바뀌면 이전 검증을 무효화합니다. 정책을 변경하려면 기존 작업을 취소하고 새로 시작합니다.
 - `python3 -m clawket cancel /absolute/project JOB_ID`로 중지를 요청합니다. status의 id가 작업 ID입니다. 이미 반영한 파일은 유지합니다.

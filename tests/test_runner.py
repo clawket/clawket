@@ -65,7 +65,7 @@ class ManagedRun(unittest.TestCase):
 
     def cli(self, *args, ok=True):
         p = subprocess.run([sys.executable, "-m", "clawket", *args], env=self.env,
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, text=True, timeout=50 if "--terminal" in args else 10)
         self.assertEqual(p.returncode == 0, ok, p.stdout + p.stderr)
         return p.stdout.strip()
 
@@ -84,6 +84,53 @@ class ManagedRun(unittest.TestCase):
         self.assertNotIn("value01", json.dumps(row))
         self.assertEqual(self.cli(*self.args("review")), "done")
         self.cli(*self.args("resume"), ok=False)
+
+    @unittest.skipUnless(os.environ.get("CLAWKET_TEST_CMUX") == "1", "opt-in disposable cmux workspace")
+    def test_real_cmux_resumes_once(self):
+        self.save(max_restarts=0)
+        self.assertEqual(self.cli(*self.args()), "paused")
+        receipt = json.loads(self.cli(*self.args("resume"), "--terminal", "cmux"))
+        workspace = receipt["workspace_id"]
+        for _ in range(60):
+            row = self.status()
+            if row["owner"] is None:
+                break
+            time.sleep(0.1)
+        self.assertEqual(row["id"], receipt["job_id"])
+        linked, = [e["detail"] for e in row["events"] if e["action"] == "cmux"]
+        self.assertEqual(linked, {k: receipt[k] for k in ("workspace_id", "surface_id")})
+        self.assertIsNone(row["owner"])
+        self.assertIsNone(row["child"])
+        self.assertEqual((row["state"], row["generation"]), ("review", 2))
+        self.assertEqual(self.target.read_text(), "value01")
+        self.assertFalse(list((self.base / "data/clawket-v4").glob("launch-*")))
+        self.assertEqual(self.cli(*self.args("review")), "done")
+        subprocess.run(["cmux", "workspace", "close", workspace], check=True, timeout=10)
+
+    @unittest.skipUnless(os.environ.get("CLAWKET_TEST_CMUX") == "1", "opt-in disposable cmux workspace")
+    def test_close_cmux_stops_active_child(self):
+        self.save(goal="hang")
+        receipt = json.loads(self.cli(*self.args(), "--terminal", "cmux"))
+        for _ in range(30):
+            row = self.status()
+            if row["child"]:
+                break
+            time.sleep(0.1)
+        self.assertTrue(row["child"])
+        self.assertEqual(row["id"], receipt["job_id"])
+        linked, = [e["detail"] for e in row["events"] if e["action"] == "cmux"]
+        self.assertEqual(linked, {k: receipt[k] for k in ("workspace_id", "surface_id")})
+        subprocess.run(["cmux", "workspace", "close", receipt["workspace_id"]], check=True, timeout=10)
+        for _ in range(40):
+            stopped = self.status()
+            if stopped["owner"] is None:
+                break
+            time.sleep(0.1)
+        self.assertEqual((stopped["state"], stopped["child"], stopped["owner"]), ("paused", None, None))
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(row["child"], 0)
+        self.assertEqual(self.target.read_text(), "value")
+        self.assertEqual(self.cli("cancel", self.root, row["id"]), "cancelled")
 
     def test_zero_restarts_and_approved_verifier(self):
         review = self.base / "review.py"

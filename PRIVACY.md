@@ -13,6 +13,12 @@ raw conversations, file contents, screenshots or verifier output in SQLite.
 Your task and check files remain on disk. The runner uses temporary files for
 child output. Treat the local machine and trusted check scripts as privileged.
 
+Optional cmux launch records the workspace and surface IDs. A short-lived
+private directory under the data directory carries one launch ticket, including
+paths, the approval digest and a fingerprint of selected host settings. No
+task text or credentials appear in the terminal startup command. Inspect the
+host profile before launching. An account can change within that profile.
+
 Every step sends the goal, current instruction, step number and approved paths.
 In tools mode the host also gets the last completed goal and may read any
 approved content on demand, including staged edits. A private temporary

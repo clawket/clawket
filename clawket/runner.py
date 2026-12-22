@@ -131,11 +131,13 @@ def verify(job, plan, files, count, *, review=False, nested=False, only_review=F
     return True
 
 
-def run(db, plan, mode):
+def run(db, plan, mode, *, on_claim=None):
     task = plan.task
     total = len(task["steps"])
     job = claim(db, plan, mode)
     try:
+        if on_claim:
+            on_claim(job)
         index = job.current()["step"]
         if index:
             verify(job, plan, plan.files, index, review=index == total)

@@ -24,6 +24,9 @@ def main():
         command.add_argument("task", type=Path)
         if mode != "plan":
             command.add_argument("--approve", required=True, help="digest shown by plan")
+        if mode in ("run", "resume"):
+            command.add_argument("--terminal", choices=("cmux",),
+                                 help="start in a new unfocused cmux workspace")
     for mode in ("status", "cancel", "recover"):
         command = commands.add_parser(mode)
         command.add_argument("root", type=Path)
@@ -42,6 +45,10 @@ def main():
             return
         if args.approve != plan.approval:
             raise ValueError("approval does not match current plan")
+        if getattr(args, "terminal", None):
+            from .terminal import launch
+            print(json.dumps(launch(plan, args.mode)))
+            return
         with closing(connect(plan.root)) as db:
             print(run(db, plan, args.mode))
         return
@@ -64,6 +71,7 @@ def main():
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
     try:
         main()
     except KeyboardInterrupt:

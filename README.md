@@ -67,6 +67,21 @@ Alternatively supply an independent trusted `review` Python file in the
 original task, with the same input and PASS protocol. This automated check
 does not replace any required human or repository review.
 
+## Run in a new cmux workspace
+
+```sh
+python3 -m clawket run /absolute/task.json --approve DIGEST --terminal cmux
+python3 -m clawket status /absolute/project
+```
+
+Use `--terminal cmux` with `run` or `resume` for one new unfocused workspace.
+The supervisor runs all steps there. The launcher verifies the new workspace
+and surface IDs, pins the caller's CLI path and compares host configuration
+paths and selected authentication settings. It cannot verify the signed-in
+account. A returned job ID confirms reservation. Check status for completion.
+If delivery is uncertain, inspect the workspace and status before retrying.
+For a normal terminal or Orca, run the command directly without this option.
+
 ## Recovery
 
 - At `paused`, inspect the project, plan again and use `resume` in place of

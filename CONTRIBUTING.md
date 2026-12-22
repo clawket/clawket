@@ -24,6 +24,10 @@ of out-of-scope edits without using a live account.
 Set `CLAWKET_STRESS=1` for 200 consecutive handoffs per mode using deterministic
 child processes, real SQLite and the packaged stdio protocol in tools mode.
 
+Set `CLAWKET_TEST_CMUX=1` on a machine running cmux to test resume with a
+synthetic host in a new unfocused workspace. The test closes its own
+workspace after checking the job and surface IDs.
+
 Build into a new ignored path using `python3 tools/package.py .local/tmp/market`.
 Check each marketplace and plugin in an isolated profile. Never install the
 candidate over an active v3 profile for testing.
