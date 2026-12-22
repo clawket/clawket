@@ -21,6 +21,9 @@ uses isolated settings and a loopback provider with synthetic replies. It
 checks handoff, previously verified output, host tool availability and refusal
 of out-of-scope edits without using a live account.
 
+Set `CLAWKET_STRESS=1` for 200 consecutive handoffs per mode using deterministic
+child processes, real SQLite and the packaged stdio protocol in tools mode.
+
 Build into a new ignored path using `python3 tools/package.py .local/tmp/market`.
 Check each marketplace and plugin in an isolated profile. Never install the
 candidate over an active v3 profile for testing.

@@ -1,6 +1,10 @@
 """Fresh, noninteractive sessions. The caller supplies an isolated cwd and stdin."""
 import json
+import shlex
+import sys
 from pathlib import Path
+
+from .bridge import TOOLS
 
 
 def command(host: str) -> list[str]:
@@ -21,6 +25,32 @@ def command(host: str) -> list[str]:
             "-c", 'web_search="disabled"', "-",
         ]
     raise ValueError("Unknown host")
+
+
+def scoped_command(host, folder, model=None):
+    """Only the isolated Clawket server gets noninteractive tool permission."""
+    args = command(host)
+    extra = ["--model", model] if model else []
+    if folder is not None:
+        bridge = Path(__file__).with_name("bridge.py").resolve()
+        executable = [sys.executable, "-I", "-B", str(bridge)]
+        server = {"command": executable[0], "args": executable[1:] + [str(folder)]}
+        if host == "claude":
+            hook = {"type": "command", "command": shlex.join(executable + ["hook"]), "timeout": 5}
+            args[args.index("--settings") + 1] = json.dumps({"hooks": {"PreToolUse": [{"hooks": [hook]}]}})
+            extra.extend(["--mcp-config", json.dumps({"mcpServers": {"clawket": server}}),
+                          "--allowedTools", *("mcp__clawket__" + name for name in TOOLS)])
+        else:
+            server.update(required=True, enabled_tools=list(TOOLS), tool_timeout_sec=600)
+            for k, v in server.items():
+                extra.extend(["-c", f"mcp_servers.clawket.{k}=" + json.dumps(v)])
+            for name in TOOLS:
+                extra.extend(["-c", f'mcp_servers.clawket.tools.{name}.approval_mode="approve"'])
+    if host == "claude":
+        args.extend(extra)
+    else:
+        args[-1:-1] = extra
+    return args
 
 
 def _tokens(usage: dict, host: str) -> dict:
@@ -44,7 +74,16 @@ def _tokens(usage: dict, host: str) -> dict:
     return counts
 
 
-def parse(host: str, stdout: str) -> tuple[str, dict]:
+def reported_usage(host, stdout):
+    """Preserve billed work even if the output is unusable."""
+    try:
+        last = json.loads(stdout.rstrip().splitlines()[-1] if host == "codex" else stdout)
+    except (ValueError, IndexError):
+        return {}
+    return _tokens(last.get("usage"), host) if isinstance(last, dict) else {}
+
+
+def parse(host: str, stdout: str, *, tools=False) -> tuple[str, dict]:
     """Require one successful terminal event. Never forward raw host diagnostics."""
     if host == "claude":
         result = json.loads(stdout)
@@ -62,6 +101,7 @@ def parse(host: str, stdout: str) -> tuple[str, dict]:
         if result.get("type") != "turn.completed":
             raise ValueError("Codex session incomplete")
         text = None
+        pending = set()
         for event in events[:-1]:
             kind = event.get("type")
             if kind in ("thread.started", "turn.started"):
@@ -72,11 +112,31 @@ def parse(host: str, stdout: str) -> tuple[str, dict]:
             if (kind == "item.completed" and isinstance(item, dict)
                     and item.get("type") == "error" and item.get("severity") == "warning"):
                 continue
+            # Astra wraps MCP requests in code-mode dispatch events. These
+            # carry no permissions. Validate the nested calls independently.
+            if tools and kind in ("item.started", "item.completed") and isinstance(item, dict):
+                wrapper = (item.get("type") == "tool_call" and item.get("tool") in ("exec", "wait")
+                           and item.keys() <= {"id", "type", "tool"})
+                scoped = (item.get("type") == "mcp_tool_call" and item.get("server") == "clawket"
+                          and item.get("tool") in TOOLS
+                          and item.get("status") == ("in_progress" if kind == "item.started" else "completed"))
+                if wrapper or scoped:
+                    key = (item["type"], item["tool"], item.get("id"))
+                    if not isinstance(key[-1], str) or (key in pending) != (kind == "item.completed"):
+                        raise ValueError("unexpected tool lifecycle")
+                    if kind == "item.started":
+                        pending.add(key)
+                    else:
+                        pending.remove(key)
+                    continue
             if not (kind in ("item.started", "item.completed", "item.updated")
                     and isinstance(item, dict) and item.get("type") in ("reasoning", "agent_message")):
                 raise ValueError("Unexpected Codex event")
             if kind == "item.completed" and item["type"] == "agent_message":
-                text = item.get("text")
+                if item.get("phase") != "commentary":
+                    text = item.get("text")
+        if pending:
+            raise ValueError("incomplete tool calls")
     else:
         raise ValueError("Unknown host")
     if not isinstance(text, str) or not text.strip():

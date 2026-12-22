@@ -12,7 +12,7 @@ No previous transcript, dashboard, background daemon or model API client is requ
 Use Python 3.11+ on macOS or Linux, a trusted isolated project and an already
 authenticated CLI. Run from the directory containing this README. The runner
 uses the host account and may consume plan allowance or API credits. Inspect
-the files for secrets before approval. Every listed file goes to the host.
+the files for secrets before approval. The host can request every listed file.
 
 Put this task in a JSON file. Replace both absolute paths. Choose `claude` or
 `codex`. The write list permits creating a file in an existing directory.
@@ -21,6 +21,7 @@ Put this task in a JSON file. Replace both absolute paths. Choose `claude` or
 {
   "root": "/absolute/project",
   "host": "codex",
+  "mode": "tools",
   "goal": "Create a short greeting in English",
   "read": [],
   "write": ["greeting.txt"],
@@ -43,6 +44,15 @@ execute generated code from the input. The model cannot select these checks.
 A step must change a file and pass its check plus all earlier checks before
 the supervisor publishes it. Use distinct milestones. To continue automatically
 through three steps set `max_restarts` to 2. It defaults to zero.
+
+Use `"mode": "tools"` for coding. The first prompt lists paths. The host can
+search, read ranges, edit an in-memory draft and verify it through four scoped
+MCP tools. A failed assertion should exit normally without printing PASS so the
+agent can retry within the same session. A crashed check pauses the job.
+You may pin a CLI model with `model`. Omitting `mode` selects `proposal`, which
+sends the complete files and asks for replacements without tool calls.
+Group closely related edits into one step. Starting fresh may cost more on
+small tasks. A fresh conversation does not guarantee a provider cache reset.
 
 ```sh
 python3 -m clawket plan /absolute/task.json
@@ -85,10 +95,11 @@ codex plugin add clawket@clawket-v4
 
 Choose the commands for your host. Keep v3 and v4 in separate host profiles.
 The skill helps prepare a task. Only the supervisor starts managed children.
-Claude receives explicit deny hooks and disabled tools. The Codex child uses
-read-only, restricted CLI flags with user plugins disabled. It does not rely
-on a previously trusted hook. Both return proposed text only. A host that
-cannot honor the isolation requirements must not be used.
+Claude receives a pre-tool hook and has its built-in tools disabled. Codex
+uses the read-only sandbox and restricted CLI flags with user plugins disabled.
+It does not depend on a previously trusted hook. Only the scoped server gets
+tool approvals. The supervisor checks ownership, approved inputs and scope
+on every call. Only the supervisor can apply verified changes after host exit.
 
 Only UTF-8 regular files are supported (128 paths, 256 KiB per file, 1 MiB
 total). No deletes, dot paths, symlinks, hard links, control files or directory

@@ -11,6 +11,7 @@ from pathlib import Path
 from . import hosts
 from .plan import digest, prompt, proposal
 from .scope import apply_changes
+from .workspace import Workspace
 from .store import alive, claim, transaction
 
 
@@ -38,17 +39,27 @@ def stop_group(proc):
     proc.wait(timeout=2)
 
 
-def invoke(job, plan, argv, data, *, agent):
+def invoke(job, plan, argv, data, *, agent, workspace=None, nested=False):
     # Never give a child the project as cwd or place task data on its command line.
     with tempfile.TemporaryDirectory(prefix="clawket-") as tmp, tempfile.TemporaryFile() as output:
         if Path(tmp).resolve().is_relative_to(plan.root):
             raise ValueError("temporary storage must be outside the project")
         env = dict(os.environ, CLAWKET_MANAGED="1", PWD=tmp) if agent else {"LANG": "C"}
+        folder = None
+        if agent:
+            if workspace:
+                folder = Path(tmp) / "channel"
+                folder.mkdir(mode=0o700)
+                env["ENABLE_TOOL_SEARCH"] = "false"
+            argv = hosts.scoped_command(plan.task["host"], folder, plan.task.get("model"))
         timeout = 900 if agent else 60
         plan.confirm()
         with transaction(job.db):
             row = job.current()
-            if agent and row["state"] == "auto":
+            if nested:
+                if row["state"] != "running" or not row["child"]:
+                    raise ValueError("no agent for check")
+            elif agent and row["state"] == "auto":
                 if row["remaining"] < 1:
                     raise ValueError("automatic handoff budget exhausted")
                 job.record("dispatch", remaining=row["remaining"] - 1, state="starting")
@@ -57,7 +68,12 @@ def invoke(job, plan, argv, data, *, agent):
         proc = subprocess.Popen(argv, cwd=tmp, env=env, start_new_session=True,
                                 stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL)
         try:
-            job.event("bound", child=proc.pid, state="running" if agent else "checking")
+            if nested:
+                with transaction(job.db):
+                    job.current()
+                    job.db.execute("INSERT INTO checks_in_flight VALUES (?,?)", (job.id, proc.pid))
+            else:
+                job.event("bound", child=proc.pid, state="running" if agent else "checking")
             plan.confirm()
             deadline = time.monotonic() + timeout
             payload = data.encode()
@@ -66,12 +82,19 @@ def invoke(job, plan, argv, data, *, agent):
                 if time.monotonic() > deadline or output.tell() > 8 * 1024 * 1024:
                     raise ValueError("child time or output limit exceeded")
                 try:
-                    proc.communicate(payload, timeout=0.4)
+                    proc.communicate(payload, timeout=0.05 if workspace else 0.4)
                     break
                 except subprocess.TimeoutExpired:
                     payload = None
-            if proc.returncode or not group_exited(proc.pid):
+                    if workspace:
+                        workspace.poll(folder, lambda files: verify(
+                            job, plan, files, workspace.index + 1, nested=True))
+            if not group_exited(proc.pid) or proc.returncode:
                 kind = "model CLI" if agent else "verification"
+                if agent:
+                    output.seek(0)
+                    raw = output.read(8 * 1024 * 1024 + 1).decode(errors="replace")
+                    job.event("usage", hosts.reported_usage(plan.task["host"], raw))
                 raise ValueError(f"{kind} failed (exit {proc.returncode}) or left a running process")
             output.seek(0)
             raw = output.read(8 * 1024 * 1024 + 1)
@@ -85,21 +108,27 @@ def invoke(job, plan, argv, data, *, agent):
             if not alive(-proc.pid):
                 with transaction(job.db):
                     job.current(stopping=True)
-                    job.db.execute("UPDATE jobs SET child=NULL WHERE id=?", (job.id,))
+                    if nested:
+                        job.db.execute("DELETE FROM checks_in_flight WHERE job=?", (job.id,))
+                    else:
+                        job.db.execute("UPDATE jobs SET child=NULL WHERE id=?", (job.id,))
 
 
-def verify(job, plan, files, count, *, review=False):
+def verify(job, plan, files, count, *, review=False, nested=False, only_review=False):
     task = plan.task
-    checks = [s["check"] for s in task["steps"][:count]]
+    checks = [] if only_review else [s["check"] for s in task["steps"][:count]]
     if review and "review" in task:
         checks.append(task["review"])
     data = json.dumps(files, ensure_ascii=False)
     for name in dict.fromkeys(checks):
         source = plan.scripts[name]
-        result = invoke(job, plan, [sys.executable, "-I", "-B", "-c", source], data, agent=False)
+        result = invoke(job, plan, [sys.executable, "-I", "-B", "-c", source], data, agent=False, nested=nested)
         if result.strip() != "PASS":
+            if nested:
+                return False
             raise ValueError("verifier did not confirm PASS")
         job.event("passed", {"check": digest(source), "inputs": digest(files)})
+    return True
 
 
 def run(db, plan, mode):
@@ -119,14 +148,20 @@ def run(db, plan, mode):
         while index < total:
             print(f"{job.id} · {task['host']} · step {index+1}/{total} · session {job.generation}",
                   file=sys.stderr, flush=True)
-            answer = invoke(job, plan, hosts.command(task["host"]), prompt(plan, index), agent=True)
-            message, usage = hosts.parse(task["host"], answer)
-            job.event("usage", usage)
-            edits = proposal(plan, message)
+            ws = Workspace(plan, job, index) if task.get("mode") == "tools" else None
+            answer = invoke(job, plan, None, prompt(plan, index), agent=True, workspace=ws)
+            job.event("usage", hosts.reported_usage(task["host"], answer))
+            message, _ = hosts.parse(task["host"], answer, tools=bool(ws))
+            if ws:
+                if message.strip() != "READY" or not ws.checked or not ws.edits:
+                    raise ValueError("host stopped without a verified draft")
+                edits = ws.edits
+            else:
+                edits = proposal(plan, message)
             candidate = plan.files | edits
             remaining = job.current()["remaining"]
             final = index + 1 == total
-            verify(job, plan, candidate, index + 1, review=final)
+            verify(job, plan, candidate, index + 1, review=final, only_review=bool(ws))
             job.event("publishing", {"inputs": digest(candidate)}, state="publishing")
             with transaction(db):
                 job.current()
@@ -147,7 +182,8 @@ def run(db, plan, mode):
     except BaseException:
         with transaction(db):
             row = job.current(stopping=True)
-            if not row["child"]:
+            if not row["child"] and not job.db.execute(
+                    "SELECT 1 FROM checks_in_flight WHERE job=?", (job.id,)).fetchone():
                 state = "cancelled" if row["stop"] else "paused"
                 job.record(state, state=state, owner=None)
         raise

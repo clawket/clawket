@@ -13,8 +13,12 @@ raw conversations, file contents, screenshots or verifier output in SQLite.
 Your task and check files remain on disk. The runner uses temporary files for
 child output. Treat the local machine and trusted check scripts as privileged.
 
-Every step sends the goal, current instruction, step number and contents of all
-approved files to the selected host. Its provider, authentication, retention,
+Every step sends the goal, current instruction, step number and approved paths.
+In tools mode the host also gets the last completed goal and may read any
+approved content on demand, including staged edits. A private temporary
+directory carries requests and replies for that session. In proposal mode
+(the default) the prompt includes every listed file in full.
+The selected host's provider, authentication, retention,
 billing and administrative settings apply. Do not include secrets. This is not
 an offline model or a security boundary against a malicious local user.
 Inspect proposals and changes before publishing them. No code is committed by

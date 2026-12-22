@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
 
@@ -9,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PluginHooks(unittest.TestCase):
+    def test_managed_tool_hook_defers_only_scoped_tools(self):
+        for tool in ("mcp__clawket__verify", "mcp__clawket__edit", "Write", "Bash", "Agent",
+                     "mcp__other__edit", "mcp__clawket__shell", None):
+            response = subprocess.run(
+                [sys.executable, "-I", "-B", ROOT / "clawket/bridge.py", "hook"],
+                input=json.dumps({"tool_name": tool}), text=True,
+                capture_output=True, check=True, timeout=5)
+            if tool in ("mcp__clawket__verify", "mcp__clawket__edit"):
+                self.assertEqual(response.stdout, "")
+            else:
+                output = json.loads(response.stdout)["hookSpecificOutput"]
+                self.assertEqual(output["permissionDecision"], "deny")
+
     def dispatch(self, event, mode=None, payload=None):
         hooks = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]
         group, = hooks[event]

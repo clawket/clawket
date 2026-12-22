@@ -15,6 +15,12 @@ files shared with the chosen host, permitted edits, verification commands and
 handoff budget. Exclude secrets and unrelated files. Never expand the scope
 of an existing approval.
 
+Prefer `"mode": "tools"` for scoped search, partial reads, edits and verification.
+Omitting the mode sends all approved contents in a single proposal prompt.
+Group related edits into one independently verifiable step. Default to zero
+automatic restarts. Each fresh session has overhead and can still use cached
+input. Explain any suggested split and the cost of starting a new session.
+
 Show the human these terminal commands with the actual plugin root and task
 path quoted. Leave DIGEST for them to fill in after reviewing the plan.
 

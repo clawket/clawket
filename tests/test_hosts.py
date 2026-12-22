@@ -55,6 +55,27 @@ class SessionResults(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse("claude", stream(CLAUDE | change))
 
+    def test_astra_nested_clawket_events(self):
+        wrapper = {"type": "tool_call", "id": "t", "tool": "exec"}
+        mcp = {"type": "mcp_tool_call", "id": "m", "tool": "read", "server": "clawket"}
+
+        def trace(call):
+            return stream({"type": "item.started", "item": wrapper},
+                          {"type": "item.started", "item": call | {"status": "in_progress"}},
+                          {"type": "item.completed", "item": call | {"status": "completed"}},
+                          {"type": "item.completed", "item": wrapper}, ANSWER, DONE)
+
+        self.assertEqual(parse("codex", trace(mcp), tools=True)[0], "ok")
+        for call in [mcp | {"server": "other"}, mcp | {"tool": "shell"},
+                     {"type": "command_execution"}, {"type": "tool_call", "tool": "unknown"}]:
+            with self.assertRaises(ValueError):
+                parse("codex", trace(call), tools=True)
+        with self.assertRaises(ValueError):
+            parse("codex", trace(mcp))
+        with self.assertRaises(ValueError):
+            parse("codex", stream({"type": "item.started", "item": wrapper},
+                                  ANSWER, DONE), tools=True)
+
     def test_unknown_host(self):
         with self.assertRaises(ValueError):
             command("other")
@@ -96,6 +117,18 @@ class LocalProvider(BaseHTTPRequestHandler):
                  "usage": {"output_tokens": 2}},
                 {"type": "message_stop"},
             ]
+        if isinstance(reply, tuple):
+            tool, args = reply
+            index = len(self.server.requests)
+            if "responses" in self.path:
+                events[1]["item"] = {"type": "function_call", "call_id": f"call_{index}",
+                    "id": f"fc_{index}", "name": tool, "namespace": "mcp__clawket",
+                    "arguments": json.dumps(args)}
+            else:
+                events[1]["content_block"] = {"type": "tool_use", "id": f"toolu_{index}",
+                                               "name": "mcp__clawket__" + tool, "input": {}}
+                events[2]["delta"] = {"type": "input_json_delta", "partial_json": json.dumps(args)}
+                events[-2]["delta"]["stop_reason"] = "tool_use"
         data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
@@ -137,6 +170,7 @@ class OfflineClients(unittest.TestCase):
                         with patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", str(temp)), \
                                 patch.object(hosts, "command", local_command):
                             self.exercise(host, Path(tmp), server)
+                            self.live_tools(host, Path(tmp), server)
             finally:
                 server.shutdown()
 
@@ -186,3 +220,53 @@ class OfflineClients(unittest.TestCase):
                 runner.run(db, plan.load(task), "resume")
             self.assertEqual(store.latest(db, project)["state"], "paused")
             self.assertEqual(target.read_text(), "HEADER BODY")
+
+    def live_tools(self, host, base, server):
+        project = base / "tools"
+        project.mkdir()
+        target = project / "report"
+        target.write_text("PRIVATE_MARKER")
+        (project / "ref").write_text("read only")
+        task = base / "tools-task.json"
+        spec = json.loads((base / "task.json").read_text())
+        task.write_text(json.dumps(dict(spec, mode="tools", root=str(project), read=["ref"])))
+        server.requests = []
+        turns = [
+            ("read", {"path": "report"}),
+            ("edit", {"edits": [{"path": "report", "old": "PRIVATE_MARKER", "new": "HEADER"}]}),
+            ("verify", {}), "READY",
+            ("search", {"text": "HEADER"}),
+            ("edit", {"edits": [{"path": "report", "old": "HEADER", "new": "HEADER BODY"}]}),
+            ("verify", {}), "READY",
+        ]
+        server.reply = lambda req: turns[len(server.requests) - 1] if len(server.requests) <= len(turns) else "BLOCKED"
+        with closing(store.connect(project)) as db:
+            self.assertEqual(runner.run(db, plan.load(task), "run"), "review")
+            self.assertEqual(len(server.requests), len(turns))
+            self.assertNotIn("PRIVATE_MARKER", json.dumps(server.requests[0]))
+            self.assertIn("PRIVATE_MARKER", json.dumps(server.requests[1]))
+            self.assertNotIn("PRIVATE_MARKER", json.dumps(server.requests[4]))
+            self.assertEqual(target.read_text(), "HEADER BODY")
+            self.assertEqual(runner.run(db, plan.load(task), "review"), "done")
+            turns[:] = [
+                ("edit", {"edits": [{"path": "report", "old": "HEADER BODY", "new": "HEADER"},
+                                     {"path": "ref", "old": "read only", "new": "changed"}]}),
+                "READY"
+            ]
+            server.requests = []
+            with self.assertRaises(ValueError):
+                runner.run(db, plan.load(task), "run")
+            self.assertIn("outside scope", json.dumps(server.requests[-1]))
+            self.assertEqual(target.read_text(), "HEADER BODY")
+            self.assertEqual((project / "ref").read_text(), "read only")
+            for invalid in (["READY"], [
+                ("edit", {"edits": [{"path": "report", "old": "HEADER BODY", "new": "HEADER"}]}),
+                ("verify", {}),
+                ("edit", {"edits": [{"path": "report", "old": "HEADER", "new": "unverified"}]}),
+                "READY",
+            ]):
+                turns[:] = invalid
+                server.requests = []
+                with self.assertRaisesRegex(ValueError, "without a verified draft"):
+                    runner.run(db, plan.load(task), "resume")
+                self.assertEqual(target.read_text(), "HEADER BODY")

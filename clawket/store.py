@@ -32,6 +32,8 @@ def connect(root):
             version TEXT NOT NULL, host TEXT NOT NULL, state TEXT NOT NULL,
             generation INTEGER DEFAULT 0, step INTEGER DEFAULT 0, remaining INTEGER NOT NULL,
             owner INTEGER, child INTEGER, stop INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS checks_in_flight (
+            job TEXT PRIMARY KEY, pid INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS events (
             job TEXT NOT NULL, generation INTEGER NOT NULL, step INTEGER NOT NULL,
             action TEXT NOT NULL, detail TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -142,8 +144,11 @@ def control(db, root, mode, job_id, *, confirmed=False):
         if mode == "recover":
             if not confirmed:
                 raise ValueError("inspect processes and files first, then use --confirm-stopped")
-            if not row["owner"] or alive(row["owner"]) or alive(-(row["child"] or 0)):
+            check = db.execute("SELECT pid FROM checks_in_flight WHERE job=?", (job_id,)).fetchone()
+            if (not row["owner"] or alive(row["owner"]) or alive(-(row["child"] or 0))
+                    or (check and alive(-check["pid"]))):
                 raise ValueError("recovery requires a stopped runner and child group")
+        db.execute("DELETE FROM checks_in_flight WHERE job=?", (job_id,))
         state = "cancelled" if mode == "cancel" or row["stop"] else "paused"
         db.execute("UPDATE jobs SET state=?,owner=NULL,child=NULL WHERE id=?", (state, job_id))
         db.execute("INSERT INTO events(job,generation,step,action,detail) VALUES(?,?,?,?,?)",
