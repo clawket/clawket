@@ -1,61 +1,39 @@
-# Contributing to `clawket/clawket`
+# Contributing to v4
 
-The Claude Code plugin shell — manifest, hooks, skills, and the install gate
-that fetches the cli + daemon binaries on first session start. The actual
-CLI/daemon lives in [`clawket/cli`](https://github.com/clawket/cli) and
-[`clawket/daemon`](https://github.com/clawket/daemon); this repo is the
-distribution surface that wires them into Claude Code.
+Read the [design](docs/v4-session-handoff.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+Create a separate task worktree and branch from `release/v4.0.0`. Target that
+release branch with the task PR. Keep v3 maintenance separate.
 
-## Local setup
+Check the diff and local links for documentation changes. Run
+`python3 tests/test_design.py` to replay the [session rules](docs/v4-session-handoff.md). For executable changes,
+test the affected user behavior through the real entry point. Include a denial or
+failure case and a recovery case when access or session ownership changes.
+Run fixtures in isolated storage. Report which hosts were exercised and any
+untested assumptions. Preserve required checks and independent review.
 
-```bash
-git clone https://github.com/clawket/clawket
-cd clawket
-# Plugin assets are pre-built — no install step needed for hook editing.
-# To exercise the install gate end-to-end, drop this dir into
-# ~/.claude/plugins/clawket-clawket/ (or symlink it) and start a session.
-```
+Follow [the release process](RELEASING.md) for promotion.
 
-The hook handlers run on Node (Claude Code's bundled runtime). They use only
-built-in modules — no `npm install` step is required.
+## Runtime checks
 
-## Run tests
+Run `python3 -B -m unittest discover -s tests` from the checkout. With the
+two CLIs available, set `CLAWKET_TEST_HOSTS=1` on that command. The host test
+uses isolated settings and a loopback provider with synthetic replies. It
+checks handoff, previously verified output, host tool availability and refusal
+of out-of-scope edits without using a live account.
 
-```bash
-node --test adapters/         # exercises hook stubs (when present)
-node scripts/lint-manifest.mjs  # plugin manifest schema check
-```
+Set `CLAWKET_STRESS=1` for 200 consecutive handoffs per mode using deterministic
+child processes, real SQLite and the packaged stdio protocol in tools mode.
 
-When adding a new hook, add a stub fixture under `adapters/__fixtures__/` and
-extend the `node --test` runner. The CI workflow (`.github/workflows/ci.yml`)
-runs both checks on every PR.
+Set `CLAWKET_TEST_CMUX=1` on a machine running cmux to test resume with a
+synthetic host in a new unfocused workspace. The test closes its own
+workspace after checking the job and surface IDs.
 
-## Pull requests
+Build into a new ignored path using `python3 tools/package.py .local/tmp/market`.
+Check each marketplace and plugin in an isolated profile. Never install the
+candidate over an active v3 profile for testing.
 
-- Branch off `main`. PRs target `main` only — there is no `develop` branch.
-- One concern per PR: hook change, manifest bump, and skill update each get
-  their own diff so reviewers can revert independently.
-- Update [`components.json`](./components.json) only via the auto-bump PR
-  flow (the cli/daemon release workflows open it). Do not edit pinned
-  versions by hand.
-- If your change crosses the [path separation invariant](./CLAUDE.md#path-separation-invariant-lm-8),
-  call it out in the PR description — that boundary is enforced at runtime.
-
-## Commit convention
-
-Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`,
-`test:`). The cli/daemon releases auto-bump SemVer from `feat`/`fix`/`perf`;
-this repo does not auto-release, but consistent messages make changelog
-generation easier later.
-
-## Roadmap
-
-See [`ROADMAP.md`](./ROADMAP.md) (or the [v11 plan in
-Clawket](https://github.com/clawket/clawket/blob/main/plans/v11-structured-task-contracts.md))
-for the cross-repo milestones (M5 distribution, M6 SessionStart redesign).
-
-## Code of Conduct
-
-By participating you agree to abide by the
-[Contributor Covenant v2.1](./CODE_OF_CONDUCT.md). Reports go to
-**seungwoo321@gmail.com**; see the file for the full enforcement policy.
+Set `CLAWKET_TEST_INSTALL=1` to install the generated marketplace into
+temporary profiles, compare installed files, run the same loopback scenarios
+from the installed package and remove it. Each host runs with a separate home.
+Keep local marketplace directories available for as long as their installations
+are in use.

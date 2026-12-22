@@ -1,0 +1,92 @@
+import argparse
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+
+from .bridge import plugin_version
+from .plan import digest, load
+from .recovery import resolve
+from .report import usage
+from .runner import run
+from .store import connect, control, latest
+
+
+def main():
+    os.umask(0o077)
+    if os.environ.get("CLAWKET_MANAGED") == "1":
+        raise ValueError("managed children cannot control Clawket")
+    parser = argparse.ArgumentParser(prog="python3 -m clawket")
+    parser.add_argument("--version", action="version", version="Clawket " + plugin_version())
+    commands = parser.add_subparsers(dest="mode", required=True)
+    for mode in ("plan", "run", "resume", "review"):
+        command = commands.add_parser(mode)
+        command.add_argument("task", type=Path)
+        if mode != "plan":
+            command.add_argument("--approve", required=True, help="digest shown by plan")
+        if mode in ("run", "resume"):
+            command.add_argument("--terminal", choices=("cmux",),
+                                 help="start in a new unfocused cmux workspace")
+    for mode in ("status", "cancel", "recover", "resolve"):
+        command = commands.add_parser(mode)
+        command.add_argument("root", type=Path)
+        if mode != "status":
+            command.add_argument("job_id")
+        else:
+            view = command.add_mutually_exclusive_group()
+            view.add_argument("--brief", action="store_true", help="omit the event log and paths")
+            view.add_argument("--sessions", action="store_true", help="show usage per model dispatch")
+        if mode == "recover":
+            command.add_argument("--confirm-stopped", action="store_true")
+        if mode == "resolve":
+            choice = command.add_mutually_exclusive_group(required=True)
+            choice.add_argument("--restore", action="store_true", help="undo matching writes from approved backup")
+            choice.add_argument("--keep", action="store_true", help="keep the current tree and close this job")
+            command.add_argument("--approve", help="omit to preview the resolution")
+    args = parser.parse_args()
+    if hasattr(args, "task"):
+        plan = load(args.task)
+        if args.mode == "plan":
+            print(json.dumps({"task": plan.task, "root": str(plan.root),
+                              "files": {p: digest(s) for p, s in plan.files.items()},
+                              "trusted_checks": {p: digest(s) for p, s in plan.scripts.items()},
+                              "approval": plan.approval}, indent=2))
+            return
+        if args.approve != plan.approval:
+            raise ValueError("approval does not match current plan")
+        if getattr(args, "terminal", None):
+            from .terminal import launch
+            print(json.dumps(launch(plan, args.mode)))
+            return
+        with closing(connect(*plan.projects)) as db:
+            print(run(db, plan, args.mode))
+        return
+    root = args.root.resolve(strict=True)
+    with closing(connect(root)) as db:
+        if args.mode == "status":
+            db.execute("BEGIN")
+            row = latest(db, root)
+            if not row:
+                print("no managed task")
+                return
+            print(json.dumps(usage(db, row, brief=args.brief, sessions=args.sessions), indent=2))
+        elif args.mode == "resolve":
+            result = resolve(db, root, args.job_id, "restore" if args.restore else "keep", args.approve)
+            print(json.dumps(result, indent=2))
+        else:
+            print(control(db, root, args.mode, args.job_id, confirmed=getattr(args, "confirm_stopped", False)))
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("interrupted; inspect status before resuming")
+    except (ValueError, KeyError, OSError, sqlite3.Error, SyntaxError, subprocess.SubprocessError) as exc:
+        sys.exit(f"Clawket stopped: {exc}. Inspect status before retrying.")

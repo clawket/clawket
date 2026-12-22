@@ -1,50 +1,35 @@
-# Releasing
+# Releasing Clawket
 
-Plugin releases are automated by `.github/workflows/release.yml`. The workflow runs on every push to `main` and decides whether to release based on Conventional Commits since the last tag.
+The v4 marketplaces use the same `clawket@clawket` identity on Claude Code
+and Codex. Publishing main changes what users receive when they refresh
+the Git marketplace. The old component workflow no longer runs.
 
-## Cadence
+1. Prepare both plugin manifests and the Claude marketplace version together.
+   Document breaking changes, installation, data isolation and rollback.
+2. Run the [runtime and installation checks](CONTRIBUTING.md) with both
+   CLIs, including denial, interruption, recovery and sequential handoffs.
+   In disposable profiles install the previous release, refresh the marketplace
+   to the candidate, verify the new version and reinstall the pinned previous
+   release. Never use a live database as an upgrade fixture.
+3. Require successful CI, independent review of the integrated tree and explicit
+   promotion approval. Record the candidate commit, `git rev-parse HEAD^{tree}`
+   and main base. Revalidate if the base or candidate changes.
+4. Merge the approved release branch into main. Verify the promoted tree equals
+   the reviewed tree and wait for main CI. From a clean promoted checkout
+   build into a new directory with full object IDs.
 
-Triggered automatically when a PR with one of the following commit prefixes lands on `main`:
+```sh
+python3 -B tools/release.py "$PROMOTED_COMMIT" "$REVIEWED_TREE" .local/output/release
+(cd .local/output/release && shasum -a 256 -c SHA256SUMS)
+```
 
-| Prefix | Bump |
-|---|---|
-| `feat!:` / `fix!:` / `BREAKING CHANGE:` body | major |
-| `feat:` | minor |
-| `fix:` / `perf:` | patch |
-| `chore:` / `docs:` / `ci:` / `refactor:` / `test:` / `style:` / `build:` | no release |
+The builder reads committed files, rejects mismatched trees and writes a
+marketplace ZIP, provenance and checksums. Unpack and compare the ZIP with
+the tested marketplace. Confirm both host installs. Create the annotated
+version tag on that exact commit. Never move existing tags.
 
-## What the workflow does
-
-1. Resolves the next version by walking commits since the last `v*` tag.
-2. Updates the three version sources atomically:
-   - `package.json`
-   - `.claude-plugin/plugin.json`
-   - `.claude-plugin/marketplace.json` (`plugins[].version`)
-3. Appends a row to `docs/COMPATIBILITY.md` (best-effort, idempotent on re-runs).
-4. Commits with `[skip ci]`, tags `v${VERSION}`, and pushes atomically.
-5. Creates a GitHub Release with auto-generated notes.
-
-## Manual override
-
-Use `workflow_dispatch` with the `bump` input (`patch`/`minor`/`major`) to force a release regardless of commit messages.
-
-## Required secrets
-
-- `CLAWKET_RELEASE_PAT` — fine-grained PAT with `contents: write` + `pull_requests: write` on `clawket/clawket`.
-
-## Why we still tag
-
-Claude Code marketplace install reads `marketplace.json` from `main` HEAD, so technically tags are not required for distribution. We keep them for:
-
-- Regression bisection (`git checkout v2.3.7 -- .`)
-- Rollback path (users can pin via `gitCommitSha` in `installed_plugins.json`)
-- Human-readable release notes on GitHub
-- Parity with `clawket/cli` and `clawket/daemon`, which both auto-release
-
-## Troubleshooting
-
-**The workflow ran but no release was created.**
-The commit subjects on `main` since the last tag did not match any release-worthy prefix. Add a `feat:` / `fix:` commit, or trigger `workflow_dispatch` with an explicit bump.
-
-**Two PRs merged in quick succession; only one release.**
-That is intended. The workflow bumps once per `main` push that contains release-worthy commits since the last tag. The combined commits get folded into a single release with auto-generated notes covering all of them.
+Create a draft GitHub release from the verified tag with all three files.
+Compare the uploaded digests before publishing. Confirm the public tag,
+commit, downloads and checksums afterwards. Keep v3.3.0 available for
+[rollback](README.md#install-or-upgrade). A rollback uses a pinned local
+marketplace in another profile and never reuses the other version's database.

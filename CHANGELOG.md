@@ -1,5 +1,34 @@
 # Changelog
 
+## 4.0.0
+
+- Run scoped changes with Claude Code or Codex. One supervisor checks permissions and verifies each step before a fresh session can take over.
+- Continue related steps together, resume in cmux, inspect reported usage and recover interrupted file replacements.
+- Install `clawket@clawket` from Git or a verified standalone marketplace ZIP.
+- **Breaking change.** The v3 dashboard, daemon and task board are retired. Back up v3 and finish active work before upgrading. v4 stores new jobs separately and leaves v3 history untouched. See the [upgrade guide](README.md#install-or-upgrade).
+
+## 4.0.0-rc.2 · local candidate
+
+- Restrict edits by step and continue through related checks in one tools session.
+- Pass a short decision and evidence reference to the next step. Stop repeated failures.
+- Inspect interrupted file replacements and optionally restore matching originals after approval.
+- Opt in to project measurements and PNG previews. See rejection, improvement and token counts in status.
+- Existing tasks keep one process per step. Resolve any pending publication before switching versions.
+
+## 4.0.0-rc.1 · local candidate
+
+- Search and edit approved files on demand and verify drafts before publishing.
+- Launch or resume in one dedicated cmux workspace and hand off verified steps sequentially.
+- Reserve linked projects together. Keep check scripts outside every linked project.
+- Compare reported usage by session, including failures and missing counters.
+- Keep the v3 installation and database separate. This candidate is for local use.
+
+## 4.0.0-dev.1 · local preview
+
+- Run sequential, scoped proposals through Claude Code or Codex with verified handoff.
+- Inspect, pause, recover and review local work without a dashboard or daemon.
+- Separate v4 state from v3. Existing v3 plans do not grant access.
+
 ## [3.0.0] — 2026-05-05
 
 ### Major: PDD v3.0 skill 승급 + plugin major bump

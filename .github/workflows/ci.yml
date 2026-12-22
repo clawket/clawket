@@ -1,65 +1,37 @@
 name: CI
-
 on:
-  push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
+  push:
+    branches: [main, 'release/**']
+
+permissions:
+  contents: read
 
 jobs:
-  validate:
+  review:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v6
         with:
-          node-version: 20
-
-      - name: Validate plugin.json
-        run: node -e "JSON.parse(require('fs').readFileSync('.claude-plugin/plugin.json','utf8'))"
-
-      - name: Validate package.json
-        run: node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"
-
-      - name: Syntax check hook scripts
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the change for whitespace errors
+        run: git diff --check HEAD^ HEAD
+      - name: Run session design and runtime regressions
+        run: python3 -B -m unittest discover -s tests
+      - name: Package both local marketplaces
         run: |
-          for f in scripts/*.cjs adapters/shared/*.cjs adapters/claude/*.cjs; do
-            echo "→ $f"
-            node --check "$f"
-          done
-
-      - name: Version consistency
+          python3 tools/package.py "$RUNNER_TEMP/clawket-market"
+          cd "$RUNNER_TEMP/clawket-market/plugins/clawket"
+          python3 -B -m clawket --help
+      - name: Check local documentation links
         run: |
-          PLUGIN_VERSION=$(node -p "require('./.claude-plugin/plugin.json').version")
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          echo "plugin.json=$PLUGIN_VERSION package.json=$PACKAGE_VERSION"
-          test "$PLUGIN_VERSION" = "$PACKAGE_VERSION"
-
-      - name: Compat matrix doc exists
-        run: test -f docs/COMPATIBILITY.md
-
-      - name: Hook + invariant tests
-        # Includes LM-7 destructive-pattern catalog, LM-8 path-separation
-        # invariant, LM-9 doctor data-loss panel, and LM-10 plugin-reinstall
-        # regression scenarios. Scenario 5 (doctor) is auto-skipped when the
-        # cli debug binary isn't checked in — the matching cli crate has its
-        # own cargo-test job in clawket/cli.
-        run: npm test
-
-  setup-smoke:
-    # Requires clawket/cli Release + @clawket/{daemon,mcp} on npm.
-    # Run manually via workflow_dispatch until all artifacts are published.
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 20
-      - name: Run plugin setup
-        env:
-          CLAWKET_CLI_VERSION: v2.2.1
-          CLAWKET_CLI_REPO: clawket/cli
-        run: |
-          node scripts/setup.cjs
-          test -x bin/clawket || (echo "bin/clawket not installed"; exit 1)
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for page in [*Path('.').glob('*.md'), *Path('docs').rglob('*.md')]:
+              for link in re.findall(r'\]\(([^)]+)\)', page.read_text()):
+                  path = link.split('#', 1)[0]
+                  if path and '://' not in path and not (page.parent / path).exists():
+                      raise SystemExit(f'{page}: missing {path}')
+          PY

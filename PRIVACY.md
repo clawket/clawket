@@ -1,54 +1,61 @@
-# Privacy Policy
+# Data boundaries
 
-**Clawket** is a fully local Claude Code plugin. This document describes how Clawket handles your data.
+Clawket v4 creates a private SQLite database at
+`$XDG_DATA_HOME/clawket-v4/state.sqlite` (default `~/.local/share/clawket-v4/state.sqlite`).
+Keep it on a local disk outside the checkout, project, cache and plugin.
+All runners for the same project must share one database. The v3 database
+is never imported or modified. The [v3 policy](https://github.com/clawket/clawket/blob/v3.3.0/PRIVACY.md)
+applies to the prior release.
 
-## Data Collection
+Clawket stores the project paths, task and input fingerprints, process identifiers,
+progress, requested model, execution mode, event timestamps, tool names and
+result sizes, verification fingerprints and reported token counts. It does not store
+raw conversations, file contents, screenshots or verifier output in SQLite.
+Your task and check files remain on disk. The runner uses temporary files for
+child output. Treat the local machine and trusted check scripts as privileged.
 
-Clawket does **not** collect, transmit, or share any data with external servers. There is no telemetry, analytics, or cloud communication of any kind.
+During publication the database also holds relative file names, before and
+after fingerprints, temporary file names and filesystem identities. An
+interrupted publication keeps this record until it is resolved. By default
+no recovery copy is saved. With `"backup": true` Clawket stores the affected
+original texts, including uncommitted changes, in a private file next to the
+database (mode 0600). After a successful publication or resolution the file
+is removed. Interrupted cleanup retries on the next database open. This does
+not guarantee secure erasure. A restore preview prints the local diff. Treat
+it as source code and keep it out of shared logs.
 
-## Data Storage
+Replacement and restoration stage contents in private directories next to
+the targets. Before writing bytes the runner records the temporary directory
+and file identities. After a crash, confirm stopped processes and use
+`recover` to clean matching staging files. Do not share the checkout while
+a job is active or recovery remains pending.
 
-All data is stored locally on your machine:
+Optional cmux launch records the workspace and surface IDs. A short-lived
+private directory under the data directory carries one launch ticket, including
+paths, the approval digest and a fingerprint of selected host settings. No
+task text or credentials appear in the terminal startup command. Inspect the
+host profile before launching. An account can change within that profile.
 
-- **Database**: `~/.local/share/clawket/db.sqlite` (or `$CLAWKET_DATA_DIR`)
-- **Cache**: `~/.cache/clawket/` (or `$CLAWKET_CACHE_DIR`)
-- **Configuration**: `~/.config/clawket/` (or `$CLAWKET_CONFIG_DIR`)
-- **Logs**: `~/.local/state/clawket/` (or `$CLAWKET_STATE_DIR`)
+Each step sends the current instruction, step number and approved paths.
+The host receives the task goal, the last verified goal excerpt, fingerprints
+of the preceding check and its inputs, and any approved handoff note. A note
+file must itself be an approved input. In tools mode the host may read any
+approved content on demand, including staged edits. A private temporary
+directory carries requests and replies for that session. In proposal mode
+(the default) the prompt includes every listed file in full.
 
-Paths follow the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) and can be overridden via environment variables.
+In tools mode a trusted check can expose a structured failure with a rule
+identifier, approved file name, line, unit and numeric or boolean values.
+An optional evidence script shares named measurements and, only with
+`image: true`, a PNG preview with the host. Review all such scripts before
+approval. Use only public labels and measurements, crop unrelated material
+and strip image metadata at the source. Images can contain sensitive data.
+Clawket keeps fingerprints and comparison outcomes in SQLite. Check and
+renderer processes run with the user's OS permissions in a temporary working
+directory. Keep any required OS isolation and independent review in place.
 
-## Network Access
-
-The Clawket daemon (`clawketd`) listens only on:
-
-- `localhost:19400` — HTTP server for the web dashboard
-- Unix domain socket — CLI-to-daemon communication
-
-No outbound network requests are made.
-
-## Embedding Model
-
-When knowledge search is used, Clawket runs a local embedding model (`paraphrase-multilingual-MiniLM-L12-v2` via `candle-core`) entirely on your machine. No data is sent to any external API.
-
-## Third-Party Services
-
-Clawket does not integrate with or send data to any third-party services.
-
-## Data Deletion
-
-To remove all Clawket data, delete the following directories:
-
-```bash
-rm -rf ~/.local/share/clawket
-rm -rf ~/.cache/clawket
-rm -rf ~/.config/clawket
-rm -rf ~/.local/state/clawket
-```
-
-## Contact
-
-For privacy-related questions, open an issue at [github.com/clawket/clawket](https://github.com/clawket/clawket/issues).
-
----
-
-*Last updated: 2026-05-14*
+The selected host's provider, authentication, retention,
+billing and administrative settings apply. Do not include secrets. This is not
+an offline model or a security boundary against a malicious local user.
+Inspect proposals and changes before publishing them. No code is committed by
+the runner.

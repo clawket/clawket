@@ -1,0 +1,22 @@
+{
+  "name": "clawket",
+  "version": "4.0.0",
+  "license": "MIT",
+  "description": "Keep one approved task within scope while passing verified progress between sessions.",
+  "author": {
+    "name": "Clawket"
+  },
+  "skills": "./skills/",
+  "hooks": [
+    "./hooks/hooks.json"
+  ],
+  "interface": {
+    "displayName": "Clawket",
+    "shortDescription": "Keep one approved task within scope while passing verified progress between sessions.",
+    "developerName": "Clawket",
+    "category": "Productivity",
+    "capabilities": [
+      "Read"
+    ]
+  }
+}
