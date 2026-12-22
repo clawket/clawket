@@ -31,3 +31,9 @@ workspace after checking the job and surface IDs.
 Build into a new ignored path using `python3 tools/package.py .local/tmp/market`.
 Check each marketplace and plugin in an isolated profile. Never install the
 candidate over an active v3 profile for testing.
+
+Set `CLAWKET_TEST_INSTALL=1` to install the generated marketplace into
+temporary profiles, compare installed files, run the same loopback scenarios
+from the installed package and remove it. Each host runs with a separate home.
+Keep local marketplace directories available for as long as their installations
+are in use.

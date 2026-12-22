@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from .bridge import MAX_MESSAGE, TOOLS, write_json
+from .plan import digest
 from .scope import MAX_FILE, MAX_TOTAL
 
 
@@ -24,7 +25,8 @@ class Workspace:
     def __init__(self, plan, job, index):
         self.plan, self.job, self.index = plan, job, index
         self.files = plan.files.copy()
-        self.seen = set()
+        self.replies = {}
+        self.requests = 0
         self.checked = None
 
     @property
@@ -116,9 +118,19 @@ class Workspace:
         request = json.loads(path.read_text(encoding="utf-8"))
         path.unlink()
         call = request["id"]
-        if type(call) not in (int, str) or call in self.seen or len(self.seen) >= 128:
-            raise ValueError("duplicate call or session tool limit reached")
-        self.seen.add(call)
+        self.requests += 1
+        if type(call) not in (int, str) or len(str(call)) > 256 or self.requests > 128:
+            raise ValueError("invalid call id or session tool limit reached")
+        key = digest(request)
+        if call in self.replies:
+            self.authorize()
+            previous, reply = self.replies[call]
+            if key != previous:
+                raise ValueError("tool call id reused with different content")
+            # Replaying a previous verify response never restores draft approval.
+            self.job.event("replayed")
+            write_json(folder / "response", reply)
+            return
         name = request["name"]
         try:
             text = self.dispatch(name, request["args"], verify)
@@ -127,6 +139,8 @@ class Workspace:
             text = str(exc)
             failed = True
         self.authorize()
-        self.job.event("denied" if failed else "tool",
-                       {"name": name if name in TOOLS else "unknown", "chars": len(text)})
-        write_json(folder / "response", {"content": [{"type": "text", "text": text}], "isError": failed})
+        safe_name = name if isinstance(name, str) and name in TOOLS else "unknown"
+        self.job.event("denied" if failed else "tool", {"name": safe_name, "chars": len(text)})
+        reply = {"content": [{"type": "text", "text": text}], "isError": failed}
+        self.replies[call] = (key, reply)
+        write_json(folder / "response", reply)

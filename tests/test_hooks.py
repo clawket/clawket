@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class PluginHooks(unittest.TestCase):
     def test_managed_tool_hook_defers_only_scoped_tools(self):
         for tool in ("mcp__clawket__verify", "mcp__clawket__edit", "Write", "Bash", "Agent",
-                     "mcp__other__edit", "mcp__clawket__shell", None):
+                     "mcp__other__edit", "mcp__clawket__shell", None, [], {}):
             response = subprocess.run(
                 [sys.executable, "-I", "-B", ROOT / "clawket/bridge.py", "hook"],
                 input=json.dumps({"tool_name": tool}), text=True,

@@ -1,4 +1,4 @@
-# Clawket v4 · development preview
+# Clawket v4 · local release candidate
 
 [한국어](README.ko.md) · [Data boundaries](PRIVACY.md)
 
@@ -123,6 +123,10 @@ codex plugin add clawket@clawket-v4
 ```
 
 Choose the commands for your host. Keep v3 and v4 in separate host profiles.
+Keep the local marketplace in place. In a fresh session, use `clawket:manage`
+to describe the change, allowed files and acceptance checks. Review the task
+and trusted scripts before approving. Unmanaged chats receive no work history.
+Remove local process, job and workspace IDs before sharing status output.
 The skill helps prepare a task. Only the supervisor starts managed children.
 Claude receives a pre-tool hook and has its built-in tools disabled. Codex
 uses the read-only sandbox and restricted CLI flags with user plugins disabled.

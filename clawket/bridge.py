@@ -10,6 +10,11 @@ POSITIVE = {"type": "integer", "minimum": 1}
 MAX_MESSAGE = 2 * 1024 * 1024
 
 
+def plugin_version():
+    manifest = Path(__file__).resolve().parents[1] / ".codex-plugin/plugin.json"
+    return json.loads(manifest.read_text(encoding="utf-8"))["version"]
+
+
 def schema(required, **props):
     return dict(type="object", properties=props, required=required, additionalProperties=False)
 
@@ -56,7 +61,7 @@ def rpc(msg, folder):
     params = msg.get("params", {})
     if method == "initialize":
         result = dict(protocolVersion=params.get("protocolVersion", "2025-06-18"),
-                      capabilities={"tools": {}}, serverInfo={"name": "clawket", "version": "4.0.0"})
+                      capabilities={"tools": {}}, serverInfo={"name": "clawket", "version": plugin_version()})
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -89,7 +94,7 @@ def hook():
     try:
         event = json.load(sys.stdin)
         allowed = {f"mcp__clawket__{name}" for name in TOOLS}
-        if event.get("tool_name") in allowed:
+        if isinstance(event.get("tool_name"), str) and event["tool_name"] in allowed:
             # Defer to the host's own managed policy and the supervisor.
             return
     except (AttributeError, ValueError, OSError):

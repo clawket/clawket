@@ -137,11 +137,30 @@ class LocalProvider(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def isolated_env(base):
+    temp = base / "scratch"
+    temp.mkdir()
+    for name in (".codex", ".claude"):
+        (base / name).mkdir()
+    return dict(HOME=str(base), PATH=os.environ["PATH"], TMPDIR=str(temp),
+                ANTHROPIC_API_KEY="local-test", ANTHROPIC_BASE_URL="http://127.0.0.1:1",
+                HTTPS_PROXY="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1",
+                NO_PROXY="127.0.0.1", GIT_ALLOW_PROTOCOL="file",
+                CLAUDE_CONFIG_DIR=str(base / ".claude"), CODEX_HOME=str(base / ".codex"),
+                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
+
+
 @unittest.skipUnless(os.getenv("CLAWKET_TEST_HOSTS") == "1", "requires installed host CLIs")
 class OfflineClients(unittest.TestCase):
     def test_fresh_sessions(self):
         scratch = Path(".local/tmp").resolve()
         scratch.mkdir(parents=True, exist_ok=True)
+        for host in ("claude", "codex"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                with patch.dict(os.environ, isolated_env(Path(tmp)), clear=True):
+                    self.local_provider(host, Path(tmp))
+
+    def local_provider(self, host, base):
         with ThreadingHTTPServer(("127.0.0.1", 0), LocalProvider) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             url = f"http://127.0.0.1:{server.server_port}"
@@ -157,20 +176,11 @@ class OfflineClients(unittest.TestCase):
                 return args
 
             try:
-                for host in ("claude", "codex"):
-                    with self.subTest(host=host), tempfile.TemporaryDirectory(dir=scratch) as tmp:
-                        temp = Path(tmp) / "scratch"
-                        temp.mkdir()
-                        env = dict(HOME=tmp, PATH=os.environ["PATH"], TMPDIR=str(temp),
-                                   ANTHROPIC_API_KEY="local-test", ANTHROPIC_BASE_URL=url,
-                                   HTTPS_PROXY="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1",
-                                   NO_PROXY="127.0.0.1", GIT_ALLOW_PROTOCOL="file",
-                                   CLAUDE_CONFIG_DIR=tmp, CODEX_HOME=tmp,
-                                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
-                        with patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", str(temp)), \
-                                patch.object(hosts, "command", local_command):
-                            self.exercise(host, Path(tmp), server)
-                            self.live_tools(host, Path(tmp), server)
+                with patch.dict(os.environ, ANTHROPIC_BASE_URL=url), \
+                        patch.object(tempfile, "tempdir", os.environ["TMPDIR"]), \
+                        patch.object(hosts, "command", local_command):
+                    self.exercise(host, base, server)
+                    self.live_tools(host, base, server)
             finally:
                 server.shutdown()
 

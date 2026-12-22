@@ -29,5 +29,14 @@ class Distribution(unittest.TestCase):
                 self.assertTrue((root / "skills/manage/SKILL.md").is_file())
             subprocess.run([sys.executable, "-B", "-m", "clawket", "--help"], cwd=root,
                            capture_output=True, check=True)
+            version = json.loads((root / ".claude-plugin/plugin.json").read_text())["version"]
+            cli = subprocess.check_output([sys.executable, "-B", "-m", "clawket", "--version"],
+                                          cwd=root, text=True)
+            self.assertEqual(cli.strip(), "Clawket " + version)
+            with tempfile.TemporaryDirectory(dir=tmp.resolve()) as channel:
+                hello = json.dumps({"id": 1, "method": "initialize"})
+                reply = subprocess.check_output([sys.executable, "-I", "-B", "clawket/bridge.py", channel],
+                                                input=hello, cwd=root, text=True, timeout=5)
+                self.assertEqual(json.loads(reply)["result"]["serverInfo"]["version"], version)
             with self.assertRaises(FileExistsError):
                 package(dist)

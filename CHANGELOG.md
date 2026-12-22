@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.0-rc.1 · local candidate
+
+- Search and edit approved files on demand and verify drafts before publishing.
+- Launch or resume in one dedicated cmux workspace and hand off verified steps sequentially.
+- Reserve linked projects together. Keep check scripts outside every linked project.
+- Compare reported usage by session, including failures and missing counters.
+- Keep the v3 installation and database separate. This candidate is for local use.
+
 ## 4.0.0-dev.1 · local preview
 
 - Run sequential, scoped proposals through Claude Code or Codex with verified handoff.

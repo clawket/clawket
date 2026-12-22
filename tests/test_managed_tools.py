@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from clawket import plan, store
 from clawket.workspace import Workspace
@@ -106,6 +106,44 @@ class ScopedTools(unittest.TestCase):
         self.db.execute("update jobs set generation = generation + 1")
         with self.assertRaises(ValueError):
             self.call("read", path="ref")
+
+    def test_replay_is_bound_to_payload_and_live_session(self):
+        verify = Mock(return_value=True)
+        folder = self.root.parent
+
+        def request(call, name, **args):
+            (folder / "request").write_text(json.dumps(dict(id=call, name=name, args=args)))
+            self.ws.poll(folder, verify)
+            output = folder / "response"
+            response = json.loads(output.read_text())
+            output.unlink()
+            return response
+
+        edit = dict(path="empty", old="", new="a")
+        response = request(1, "edit", edits=[edit])
+        self.assertEqual(response, request(1, "edit", edits=[edit]))
+        self.assertFalse(response["isError"])
+        passed = request(2, "verify")
+        request(3, "edit", edits=[dict(path="empty", old="a", new="b")])
+        self.assertEqual(passed, request(2, "verify"))
+        self.assertIsNone(self.ws.checked)
+        verify.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "different content"):
+            request(1, "read", path="ref")
+        self.job.event("checking", state="checking")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            request(2, "verify")
+        self.assertFalse((folder / "response").exists())
+
+    def test_handoff_prompt_does_not_grow_with_history(self):
+        step = self.plan.task["steps"][0]
+        self.plan.task["steps"] = [dict(step, goal=f"obsolete step {n} " + "x" * 3000) for n in range(200)]
+        self.plan.task["steps"].extend([dict(step, goal="prior"), dict(step, goal="current")])
+        payload = plan.prompt(self.plan, 201)
+        self.assertLess(len(payload), 1000)
+        self.assertNotIn("obsolete", payload)
+        self.assertEqual(json.loads(payload)["last_verified"], "prior")
+        self.assertEqual(json.loads(payload)["step"], "current")
 
     def test_changed_inputs_pause_before_read(self):
         (self.root / "ref").write_text("stale")

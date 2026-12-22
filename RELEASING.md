@@ -1,6 +1,6 @@
 # Releasing Clawket
 
-The v4 development preview is for local testing only. The v3 installer and main-push
+The v4 release candidate is for local testing only. The v3 installer and main-push
 release workflow assumed component bundles that v4 no longer ships.
 The v3 workflow on the current main branch remains live.
 

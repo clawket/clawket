@@ -8,6 +8,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+from .bridge import plugin_version
 from .plan import digest, load
 from .report import usage
 from .runner import run
@@ -19,6 +20,7 @@ def main():
     if os.environ.get("CLAWKET_MANAGED") == "1":
         raise ValueError("managed children cannot control Clawket")
     parser = argparse.ArgumentParser(prog="python3 -m clawket")
+    parser.add_argument("--version", action="version", version="Clawket " + plugin_version())
     commands = parser.add_subparsers(dest="mode", required=True)
     for mode in ("plan", "run", "resume", "review"):
         command = commands.add_parser(mode)
