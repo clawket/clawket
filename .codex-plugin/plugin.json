@@ -1,6 +1,6 @@
 {
   "name": "clawket",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "license": "MIT",
   "description": "Keep one approved task within scope while passing verified progress between sessions.",
   "author": {

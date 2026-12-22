@@ -11,6 +11,7 @@ import unittest
 
 from clawket import hosts, plan, runner, store
 from clawket.hosts import command, parse
+from clawket.history import history
 from clawket.report import usage
 
 
@@ -221,6 +222,8 @@ class OfflineClients(unittest.TestCase):
             steps.append({"goal": goal, "check": str(check)})
         task = base / "task.json"
         task.write_text(json.dumps({"root": str(project), "host": host, "goal": "edit report",
+                                    "history": {"title": "LOCAL_TITLE", "goal": "LOCAL_GOAL",
+                                                "milestones": ["LOCAL_FIRST", "LOCAL_LAST"]},
                                     "steps": steps, "write": ["report"], "max_restarts": 1}))
         server.requests = []
         server.reply = lambda req: json.dumps({"changes": {
@@ -234,12 +237,17 @@ class OfflineClients(unittest.TestCase):
             self.assertEqual(target.read_text(), "HEADER BODY")
             self.assertEqual(len(server.requests), 2)
             self.assertIn("HEADER", json.dumps(server.requests[1]))
+            self.assertNotIn("LOCAL_", json.dumps(server.requests))
             for req in server.requests:
                 tools = {tool.get("name", tool["type"]) for tool in req.get("tools", [])}
                 self.assertLessEqual(tools, {"message_user"} if host == "codex" else set())
                 if host == "claude":
                     self.assertIn("Only propose changes", json.dumps(req))
             self.assertEqual(runner.run(db, plan.load(task), "review"), "done")
+            item, = history(project, job=row["id"])
+            self.assertEqual((item["title"], item["host"], item["dispatches"]), ("LOCAL_TITLE", host, 2))
+            self.assertEqual(item["applied_milestones"], ["LOCAL_FIRST", "LOCAL_LAST"])
+            self.assertIn("Manual review accepted", item["result_summary"])
             self.assertEqual(len(server.requests), 2)
 
             server.reply = lambda _: json.dumps({"changes": {"report": "HEADER", "other": "denied"}})

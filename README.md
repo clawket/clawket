@@ -26,6 +26,11 @@ Put this task in a JSON file. Replace both absolute paths. Choose `claude` or
   "host": "codex",
   "mode": "tools",
   "goal": "Create a short greeting in English",
+  "history": {
+    "title": "English greeting",
+    "goal": "Prepare a one-line greeting for the example",
+    "milestones": ["Greeting and final newline verified"]
+  },
   "read": [],
   "write": ["greeting.txt"],
   "steps": [{"goal": "Write exactly Hello with a final newline", "check": "/absolute/check.py"}],
@@ -66,12 +71,18 @@ work from either root. Publication remains atomic per file.
 
 ## Step permissions and sessions
 
-For ordered work, replace the write list and steps in the example above.
+For ordered work, replace `goal`, `history`, `write` and `steps` in the example above.
 These two checks run in a single tools session. The style file stays locked
 until the frame passes its check.
 
 ```json
 {
+  "goal": "Fit the frame before applying the style",
+  "history": {
+    "title": "Frame and style",
+    "goal": "Align the layout with the reference",
+    "milestones": ["Frame spacing verified", "Style verified against the frame"]
+  },
   "write": ["frame.json", "style.json"],
   "steps": [
     {"goal": "Fit the frame", "write": ["frame.json"], "check": "/absolute/frame.py",
@@ -178,6 +189,30 @@ For a normal terminal or Orca, run the command directly without this option.
   reported input and output across all attempts only after completion and
   only with complete input and output reporting.
 
+### Look up earlier work
+
+When preparing a new task, `clawket:manage` proposes a short local record.
+Review the optional `history` block before approving. Use a single line for
+each field. The title allows 120 characters and the short goal allows 320.
+Milestone labels are optional. If present, supply one per step, up to 160
+characters each. Omit the block for operational records only. See
+[data boundaries](PRIVACY.md) before storing sensitive information.
+
+```sh
+python3 -m clawket history /absolute/project
+python3 -m clawket history /absolute/project --job JOB_ID
+python3 -m clawket history /absolute/project --before JOB_ID --limit 10
+python3 -m clawket history --all
+```
+
+The command returns a JSON list, newest job first. It defaults to the current
+directory and ten jobs. Specify a primary or linked project and a limit of
+1 to 100. Use the last ID as the next page cursor. A single job includes
+session usage and milestones that reached disk. Summaries use the recorded
+state, verified progress and review outcome. Interrupted writes still require
+inspection. History never launches a model or injects old records at startup.
+All projects in this local database are visible with `--all`.
+
 ### Interrupted file replacements
 
 By default Clawket records file fingerprints and identities. Opt in to a
@@ -201,6 +236,11 @@ files, finish any manual reconciliation and use `--keep` in both commands.
 Approving the keep preview closes the job and discards any recovery copy.
 
 ## Install or upgrade
+
+**Upgrading from v4.0** keeps the existing database. Earlier jobs remain
+queryable with null titles and goals. Finish active work before switching
+versions. v4.0 cannot parse a task with a `history` block. Keep v4.1 available
+to resume or review those tasks.
 
 For a new installation, run the two lines for your host.
 

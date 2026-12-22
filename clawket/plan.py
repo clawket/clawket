@@ -25,6 +25,21 @@ def text(value):
     return value
 
 
+def validate_history(history, count):
+    """Only explicitly approved, short display text belongs in local history."""
+    if not isinstance(history, dict) or history.keys() - {"title", "goal", "milestones"}:
+        raise ValueError("history requires a title, goal and optional milestones")
+    for key, limit in (("title", 120), ("goal", 320)):
+        value = text(history.get(key))
+        if not value.isprintable() or len(value) > limit:
+            raise ValueError(f"history {key} must fit on one line of up to {limit} characters")
+    if "milestones" in history:
+        labels = history["milestones"]
+        if (not isinstance(labels, list) or len(labels) != count
+                or any(not text(label).isprintable() or len(label) > 160 for label in labels)):
+            raise ValueError("provide one short history milestone per step, up to 160 characters each")
+
+
 @dataclass
 class Plan:
     path: Path
@@ -130,7 +145,7 @@ def load(path):
     task = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     if not isinstance(task, dict) or task.keys() - {
         "root", "roots", "host", "goal", "write", "read", "steps", "review", "max_restarts", "mode",
-        "model", "backup"
+        "model", "backup", "history"
     }:
         raise ValueError("invalid task fields")
     root = Path(text(task["root"]))
@@ -171,6 +186,8 @@ def load(path):
     if not all(isinstance(n, str) for n in names) or len(set(names)) != len(names):
         raise ValueError("use unique paths")
     scripts = validate_steps(task, names)
+    if "history" in task:
+        validate_history(task["history"], len(task["steps"]))
     if "review" in task:
         review = text(task["review"])
         if review in scripts:
