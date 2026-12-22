@@ -9,3 +9,5 @@
 기존 사용자 설치와 데이터는 실험에 사용하지 않는다. [데이터 경계](PRIVACY.md)를 지킨다.
 
 브랜치와 검증 절차는 [기여 안내](CONTRIBUTING.md)를 따른다.
+
+요구사항이 달라지거나 같은 실패가 반복되면 [개발 환경 개선 스킬](.agents/skills/improve-environment/SKILL.md)로 원인을 추적하고 검증한다.

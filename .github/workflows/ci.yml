@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Check the change for whitespace errors
         run: git diff --check HEAD^ HEAD
+      - name: Replay v4 session rules
+        run: python3 tests/test_design.py
       - name: Check local documentation links
         run: |
           python3 - <<'PY'
