@@ -1,10 +1,11 @@
 """The approval covers the exact files, host, verification code and instructions."""
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .scope import snapshot
+from .scope import canonical, overlaps, resolve_target, snapshot
 
 
 def digest(value):
@@ -31,6 +32,11 @@ class Plan:
     task: dict
     scripts: dict
     files: dict
+    roots: dict
+
+    @property
+    def projects(self):
+        return (self.root, *self.roots.values())
 
     @property
     def policy(self):
@@ -49,13 +55,26 @@ def load(path):
     path = Path(path).absolute()
     task = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     if not isinstance(task, dict) or task.keys() - {
-        "root", "host", "goal", "write", "read", "steps", "review", "max_restarts", "mode", "model"
+        "root", "roots", "host", "goal", "write", "read", "steps", "review", "max_restarts", "mode", "model"
     }:
         raise ValueError("invalid task fields")
     root = Path(text(task["root"]))
     if not root.is_absolute() or not root.is_dir() or root.resolve() == Path("/"):
         raise ValueError("expected an absolute project directory")
     root = root.resolve()
+    extra = task.get("roots", {})
+    if not isinstance(extra, dict):
+        raise ValueError("roots must map project labels to absolute directories")
+    roots = {}
+    for label, value in extra.items():
+        other = Path(text(value))
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", label) or not other.is_absolute() or not other.is_dir():
+            raise ValueError("use short lowercase project labels with absolute directories")
+        other = other.resolve()
+        if any(overlaps(other, base) for base in (root, *roots.values())):
+            raise ValueError("project directories must not overlap")
+        roots[label] = other
+        extra[label] = str(other)
     if task["host"] not in ("claude", "codex"):
         raise ValueError("choose claude or codex")
     text(task["goal"])
@@ -84,7 +103,8 @@ def load(path):
         scripts[review] = None
     for name in scripts:
         script = Path(name)
-        if not script.is_absolute() or not script.is_file() or script.resolve().is_relative_to(root):
+        if (not script.is_absolute() or not script.is_file()
+                or any(overlaps(script.resolve(), base) for base in (root, *roots.values()))):
             raise ValueError("check and review must be trusted absolute Python files outside the project")
         source = script.read_text(encoding="utf-8")
         if not source.strip() or len(source.encode()) > 65536:
@@ -99,18 +119,23 @@ def load(path):
     names = write + read
     if not all(isinstance(n, str) for n in names) or len(set(names)) != len(names):
         raise ValueError("use unique paths")
-    if any((root / name).resolve() == path.resolve() for name in write):
-        raise ValueError("cannot edit the task itself")
     plugin = Path(__file__).resolve().parents[1]
+    used = set()
     for name in names:
-        target = (root / name).resolve()
-        if any(target.is_relative_to(plugin / folder) for folder in
+        base, relative = resolve_target(root, name, roots)
+        used.add(base)
+        target = (base / relative).resolve()
+        if name in write and canonical(target) == canonical(path.resolve()):
+            raise ValueError("cannot edit the task itself")
+        if any(overlaps(target, plugin / folder) for folder in
                ("clawket", "hooks", "skills", ".claude-plugin", ".codex-plugin")):
             raise ValueError("runner, hooks and plugin files cannot be task inputs")
-    files = snapshot(root, names)
+    if used != {root, *roots.values()}:
+        raise ValueError("each project must have at least one approved file")
+    files = snapshot(root, names, roots=roots)
     if any(files[name] is None for name in read):
         raise ValueError("read input missing")
-    return Plan(path, root, task, scripts, files)
+    return Plan(path, root, task, scripts, files, roots)
 
 
 def prompt(plan, index):

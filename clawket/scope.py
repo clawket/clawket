@@ -20,6 +20,26 @@ MAX_PATHS = 128
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
+def canonical(path):
+    # Be conservative on case- and normalization-insensitive filesystems.
+    return Path(unicodedata.normalize("NFC", str(path)).casefold())
+
+
+def overlaps(a, b):
+    a, b = canonical(a), canonical(b)
+    return a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def resolve_target(root, name, roots):
+    if roots and name.startswith("@"):
+        label, sep, path = name[1:].partition("/")
+        if not sep or label not in roots:
+            raise ValueError("unknown project prefix")
+        root, name = roots[label], path
+    _parts(name)
+    return root, name
+
+
 def _parts(path):
     if not isinstance(path, str) or not path.isprintable() or "\\" in path:
         raise ValueError("invalid file path")
@@ -76,14 +96,15 @@ def _read(fd, name):
         return data, info.st_mode
 
 
-def snapshot(root: Path, paths: list[str]) -> dict[str, str | None]:
+def snapshot(root: Path, paths: list[str], *, roots=None) -> dict[str, str | None]:
     if len(paths) > MAX_PATHS:
         raise ValueError("too many paths")
     result, seen = {}, set()
     total = 0
     for path in paths:
-        with _parent(root, path) as (fd, leaf):
-            key = unicodedata.normalize("NFC", path).casefold()
+        base, relative = resolve_target(root, path, roots)
+        with _parent(base, relative) as (fd, leaf):
+            key = canonical(base / relative)
             if key in seen:
                 raise ValueError("duplicate or aliased path")
             seen.add(key)
@@ -102,10 +123,10 @@ def _discard(fd, name):
         pass
 
 
-def apply_changes(root: Path, before: dict[str, str | None], changes: dict[str, str]) -> None:
+def apply_changes(root: Path, before: dict[str, str | None], changes: dict[str, str], *, roots=None) -> None:
     if not isinstance(changes, dict) or changes.keys() - before.keys():
         raise ValueError("proposal contains an unapproved path")
-    if snapshot(root, list(before)) != before:
+    if snapshot(root, list(before), roots=roots) != before:
         raise ValueError("input changed during the session")
     if sum(_validate(value) for value in changes.values()) > MAX_TOTAL:
         raise ValueError("proposal too large")
@@ -117,7 +138,7 @@ def apply_changes(root: Path, before: dict[str, str | None], changes: dict[str, 
         for path, value in changes.items():
             if value == before[path]:
                 continue
-            fd, leaf = stack.enter_context(_parent(root, path))
+            fd, leaf = stack.enter_context(_parent(*resolve_target(root, path, roots)))
             data, mode = _read(fd, leaf)
             if data != before[path]:
                 raise ValueError("stale proposal")
@@ -134,10 +155,10 @@ def apply_changes(root: Path, before: dict[str, str | None], changes: dict[str, 
                 os.fsync(out)
             staged.append((path, fd, leaf, tmp, mode))
 
-        if snapshot(root, list(before)) != before:
+        if snapshot(root, list(before), roots=roots) != before:
             raise ValueError("inputs changed during staging")
         for path, fd, leaf, tmp, mode in staged:
-            with _parent(root, path) as (current, _):
+            with _parent(*resolve_target(root, path, roots)) as (current, _):
                 if not os.path.samestat(os.fstat(fd), os.fstat(current)):
                     raise ValueError("parent changed during staging")
             if mode is None:

@@ -7,15 +7,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_hex
 
-
-def overlaps(a, b):
-    return a.is_relative_to(b) or b.is_relative_to(a)
+from .scope import canonical, overlaps
 
 
-def data_dir(root):
+def data_dir(*projects):
     base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     folder = base / "clawket-v4"
-    if not folder.is_absolute() or folder.resolve() != folder or overlaps(folder, root):
+    if (not folder.is_absolute() or folder.resolve() != folder
+            or any(overlaps(folder, root) for root in projects)):
         raise ValueError("use private local storage outside the project")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = folder.stat()
@@ -24,8 +23,8 @@ def data_dir(root):
     return folder
 
 
-def connect(root):
-    folder = data_dir(root)
+def connect(*projects):
+    folder = data_dir(*projects)
     path = folder / "state.sqlite"
     if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
         raise ValueError("unsafe database path")
@@ -39,6 +38,8 @@ def connect(root):
             owner INTEGER, child INTEGER, stop INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS checks_in_flight (
             job TEXT PRIMARY KEY, pid INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS linked_roots (
+            job TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(job,root));
         CREATE TABLE IF NOT EXISTS events (
             job TEXT NOT NULL, generation INTEGER NOT NULL, step INTEGER NOT NULL,
             action TEXT NOT NULL, detail TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -58,8 +59,9 @@ def transaction(db):
 
 
 def latest(db, root):
-    return db.execute("SELECT * FROM jobs WHERE root=? ORDER BY rowid DESC LIMIT 1",
-                      (str(root),)).fetchone()
+    return db.execute("""SELECT * FROM jobs WHERE root=? OR id IN
+                         (SELECT job FROM linked_roots WHERE root=?)
+                         ORDER BY rowid DESC LIMIT 1""", (str(root), str(root))).fetchone()
 
 
 def alive(pid):
@@ -114,16 +116,24 @@ def claim(db, plan, mode):
         plan.confirm()
         root = str(plan.root)
         old = latest(db, root)
-        for row in db.execute("SELECT * FROM jobs WHERE owner IS NOT NULL"):
-            if overlaps(plan.root, Path(row["root"])):
-                raise ValueError("writer reserved; inspect status and recover only after exit")
+        for row in db.execute("""SELECT jobs.*, linked_roots.root AS linked FROM jobs
+                                LEFT JOIN linked_roots ON jobs.id=linked_roots.job
+                                WHERE owner IS NOT NULL OR state NOT IN ('done', 'cancelled')"""):
+            for target in (row["root"], row["linked"]):
+                if target is None:
+                    continue
+                if row["owner"] and any(overlaps(p, Path(target)) for p in plan.projects):
+                    raise ValueError("writer reserved; inspect status and recover only after exit")
+                if (not old or row["id"] != old["id"] or mode == "run") and any(
+                        canonical(p) == canonical(target) for p in plan.projects):
+                    raise ValueError("unfinished task; resume, review or cancel first")
         if mode == "run":
-            if old and old["state"] not in ("done", "cancelled"):
-                raise ValueError("unfinished task; resume, review or cancel first")
             job = Job(db, token_hex(12), 1)
             db.execute("""INSERT INTO jobs(id,root,policy,version,host,state,generation,owner,remaining)
                           VALUES(?,?,?,?,?,'reserved',1,?,?)""",
                        (job.id, root, plan.policy, plan.approval, plan.task["host"], os.getpid(), plan.task["max_restarts"]))
+            db.executemany("INSERT INTO linked_roots VALUES (?,?)",
+                           ((job.id, str(base)) for base in plan.roots.values()))
         else:
             required = "review" if mode == "review" else "paused"
             if not old or old["state"] != required or old["policy"] != plan.policy:

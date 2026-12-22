@@ -62,7 +62,7 @@ def launch(plan, mode):
     if not binary or not Path(binary).is_absolute():
         raise ValueError("expected a host CLI on an absolute PATH")
     script = Path(__file__).resolve()
-    with tempfile.TemporaryDirectory(prefix="launch-", dir=data_dir(plan.root)) as tmp:
+    with tempfile.TemporaryDirectory(prefix="launch-", dir=data_dir(*plan.projects)) as tmp:
         folder = Path(tmp)
         cmd = shlex.join([sys.executable, "-I", "-B", str(script), tmp])
         if not cmd.isprintable():
@@ -112,7 +112,7 @@ def serve(folder):
         os.environ["XDG_DATA_HOME"] = str(folder.parent.parent)
         if permit.get("tmpdir"):
             os.environ["TMPDIR"] = permit["tmpdir"]
-        if data_dir(plan.root) != folder.parent:
+        if data_dir(*plan.projects) != folder.parent:
             raise ValueError("unexpected ticket directory")
 
         def confirm(job):
@@ -121,7 +121,7 @@ def serve(folder):
             write_json(folder / "accepted", dict(current, job_id=job.id))
             accepted = True
 
-        with closing(connect(plan.root)) as db:
+        with closing(connect(*plan.projects)) as db:
             print(run(db, plan, permit["mode"], on_claim=confirm), flush=True)
     finally:
         if not accepted and folder.is_dir():

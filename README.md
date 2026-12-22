@@ -54,6 +54,13 @@ sends the complete files and asks for replacements without tool calls.
 Group closely related edits into one step. Starting fresh may cost more on
 small tasks. A fresh conversation does not guarantee a provider cache reset.
 
+For work spanning two projects, keep `root` as the primary project and add
+`"roots": {"ui": "/absolute/ui"}`. Use paths like `"@ui/view.py"` in the
+read or write list and the check's JSON input. All projects must be disjoint
+and have approved files. Put the checks and data directory outside them all.
+The runner reserves every project in one transaction. Status and cancellation
+work from either root. Publication remains atomic per file.
+
 ```sh
 python3 -m clawket plan /absolute/task.json
 python3 -m clawket run /absolute/task.json --approve DIGEST

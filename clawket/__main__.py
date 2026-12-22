@@ -49,7 +49,7 @@ def main():
             from .terminal import launch
             print(json.dumps(launch(plan, args.mode)))
             return
-        with closing(connect(plan.root)) as db:
+        with closing(connect(*plan.projects)) as db:
             print(run(db, plan, args.mode))
         return
     root = args.root.resolve(strict=True)

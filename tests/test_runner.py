@@ -22,6 +22,8 @@ step = data["verified_steps"]
 if data["goal"] == "hang":
     time.sleep(40)
 changes = {"target": data["files"]["target"] + str(step)}
+if data["goal"] == "paired":
+    changes["@ui/target"] = data["files"]["@ui/target"] + str(step)
 if data["goal"] == "escape":
     changes["ref"] = "changed"
 if data["goal"] == "repeat":
@@ -139,6 +141,76 @@ class ManagedRun(unittest.TestCase):
         self.assertEqual(self.cli(*self.args()), "paused")
         self.assertEqual(self.target.read_text(), "value0")
         self.assertEqual(self.cli(*self.args("resume")), "done")
+
+    def test_one_writer_and_one_handoff_across_projects(self):
+        other = self.base / "ui"
+        other.mkdir()
+        (other / "target").write_text("panel")
+        self.save(roots={"ui": str(other)}, goal="paired", write=["target", "@ui/target"])
+        for i, step in enumerate(self.steps):
+            expected = ("panel0", "panel01")[i]
+            Path(step["check"]).write_text("import json,sys\nobj=json.load(sys.stdin)\n"
+                f"if obj['@ui/target'].startswith('{expected}') and "
+                "obj['target'][5:] == obj['@ui/target'][5:]: print('PASS')")
+        self.assertEqual(self.cli(*self.args()), "review")
+        self.assertEqual(self.status(), json.loads(self.cli("status", other)))
+        self.assertEqual(self.target.read_text(), "value01")
+        self.assertEqual((other / "target").read_text(), "panel01")
+        self.cli(*self.args(), ok=False)
+        self.assertEqual(self.cli(*self.args("review")), "done")
+
+    def test_busy_linked_root_cannot_partially_reserve(self):
+        other = self.base / "ui"
+        other.mkdir()
+        (other / "target").write_text("panel")
+        first = load(self.task)
+        self.task = self.base / "second.json"
+        self.save(root=str(other), read=[])
+        second = load(self.task)
+        self.task = self.base / "combined.json"
+        self.save(root=str(self.root), roots={"ui": str(other)}, write=["target", "@ui/target"])
+        combined = load(self.task)
+        with patch.dict(os.environ, self.env):
+            db = connect(*combined.projects)
+            self.addCleanup(db.close)
+            active = claim(db, second, "run")
+            with self.assertRaisesRegex(ValueError, "writer reserved"):
+                claim(db, combined, "run")
+            self.assertIsNone(latest(db, self.root))
+            solo = claim(db, first, "run")
+            self.assertNotEqual(solo.id, active.id)
+            solo.event("cancelled", state="cancelled", owner=None)
+            active.event("cancelled", state="cancelled", owner=None)
+            paired = claim(db, combined, "run")
+            with self.assertRaisesRegex(ValueError, "writer reserved"):
+                claim(db, second, "run")
+            paired.event("paused", state="paused", owner=None)
+            with self.assertRaisesRegex(ValueError, "unfinished"):
+                claim(db, second, "run")
+            self.assertEqual(control(db, other, "cancel", paired.id), "cancelled")
+            self.assertEqual(latest(db, self.root)["state"], "cancelled")
+
+    def test_linked_project_alias_and_storage_protections(self):
+        other = self.base / "ui"
+        other.mkdir()
+        nested = self.root / "nested"
+        nested.mkdir()
+        linked = self.base / "alias"
+        linked.symlink_to(self.root)
+        for invalid in (self.root, nested, linked, self.base):
+            self.save(roots={"ui": str(invalid)}, write=["target", "@ui/target"])
+            self.cli("plan", self.task, ok=False)
+        for name in ("@missing/file", "@ui/../target", "@ui/.env", "@ui//target", "@ui/AGENTS.md"):
+            self.save(roots={"ui": str(other)}, write=["target", name])
+            self.cli("plan", self.task, ok=False)
+        self.save(roots={"ui": str(other)}, write=["target", "@ui/target"])
+        self.env["XDG_DATA_HOME"] = str(other / "state")
+        self.cli(*self.args(), ok=False)
+        self.assertFalse((other / "state").exists())
+        check = other / "check.py"
+        check.write_text("print('PASS')")
+        self.save(steps=[dict(goal="invalid", check=str(check))])
+        self.cli("plan", self.task, ok=False)
 
     def test_bad_review_blocks_publication(self):
         review = self.base / "review.py"

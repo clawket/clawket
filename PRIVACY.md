@@ -7,7 +7,7 @@ All runners for the same project must share one database. The v3 database
 is never imported or modified. The [v3 policy](https://github.com/clawket/clawket/blob/v3.3.0/PRIVACY.md)
 applies to the prior release.
 
-Clawket stores the project path, task and input fingerprints, process identifiers,
+Clawket stores the project paths, task and input fingerprints, process identifiers,
 progress, verification fingerprints and reported token counts. It does not store
 raw conversations, file contents, screenshots or verifier output in SQLite.
 Your task and check files remain on disk. The runner uses temporary files for

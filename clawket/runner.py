@@ -42,7 +42,7 @@ def stop_group(proc):
 def invoke(job, plan, argv, data, *, agent, workspace=None, nested=False):
     # Never give a child the project as cwd or place task data on its command line.
     with tempfile.TemporaryDirectory(prefix="clawket-") as tmp, tempfile.TemporaryFile() as output:
-        if Path(tmp).resolve().is_relative_to(plan.root):
+        if any(Path(tmp).resolve().is_relative_to(base) for base in plan.projects):
             raise ValueError("temporary storage must be outside the project")
         env = dict(os.environ, CLAWKET_MANAGED="1", PWD=tmp) if agent else {"LANG": "C"}
         folder = None
@@ -168,7 +168,7 @@ def run(db, plan, mode, *, on_claim=None):
             with transaction(db):
                 job.current()
                 plan.confirm()
-                apply_changes(plan.root, plan.files, edits)
+                apply_changes(plan.root, plan.files, edits, roots=plan.roots)
                 plan.files = candidate
                 plan.confirm()
                 index += 1

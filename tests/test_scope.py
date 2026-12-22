@@ -76,6 +76,24 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(snapshot(self.root, list(self.before)), self.before)
         self.assertEqual(list(self.root.iterdir()), [self.src])
 
+    def test_linked_staging_and_stale_dependency(self):
+        other = self.root.parent / "ui"
+        other.mkdir()
+        ref = other / "ref"
+        ref.write_text("approved")
+        roots = {"ui": other}
+        before = snapshot(self.root, ["source", "@ui/view", "@ui/ref"], roots=roots)
+        changes = {"source": "changed", "@ui/view": "text"}
+        with patch("clawket.scope.os.fsync", side_effect=[None, OSError("disk full")]):
+            with self.assertRaises(OSError):
+                apply_changes(self.root, before, changes, roots=roots)
+        self.assertEqual(snapshot(self.root, list(before), roots=roots), before)
+        ref.write_text("stale")
+        with self.assertRaisesRegex(ValueError, "input changed"):
+            apply_changes(self.root, before, changes, roots=roots)
+        self.assertEqual(self.src.read_bytes(), b"old\r\n")
+        self.assertEqual(list(other.iterdir()), [ref])
+
     def test_replace_after_symlink_swap_is_denied(self):
         outside = self.root.parent / "outside"
         self.src.rename(outside)
