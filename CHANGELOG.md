@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.0.0-dev.1 · local preview
+
+- Run sequential, scoped proposals through Claude Code or Codex with verified handoff.
+- Inspect, pause, recover and review local work without a dashboard or daemon.
+- Separate v4 state from v3. Existing v3 plans do not grant access.
+
 ## [3.0.0] — 2026-05-05
 
 ### Major: PDD v3.0 skill 승급 + plugin major bump

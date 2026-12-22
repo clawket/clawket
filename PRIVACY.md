@@ -1,14 +1,21 @@
-# v4 data boundaries
+# Data boundaries
 
-This design branch contains no runtime. The [v3 privacy policy](https://github.com/clawket/clawket/blob/v3.3.0/PRIVACY.md) covers the existing release.
+Clawket v4 creates a private SQLite database at
+`$XDG_DATA_HOME/clawket-v4/state.sqlite` (default `~/.local/share/clawket-v4/state.sqlite`).
+Keep it on a local disk outside the checkout, project, cache and plugin.
+All runners for the same project must share one database. The v3 database
+is never imported or modified. The [v3 policy](https://github.com/clawket/clawket/blob/v3.3.0/PRIVACY.md)
+applies to the prior release.
 
-The v4 design keeps durable state in private local storage outside the plugin,
-workspace and disposable cache. Reject overlapping storage paths, including
-symlink aliases. Installation, repair and removal must preserve user data.
-Keep the v3 database separate. Never migrate it implicitly.
+Clawket stores the project path, task and input fingerprints, process identifiers,
+progress, verification fingerprints and reported token counts. It does not store
+raw conversations, file contents, screenshots or verifier output in SQLite.
+Your task and check files remain on disk. The runner uses temporary files for
+child output. Treat the local machine and trusted check scripts as privileged.
 
-Store only the task, approval, execution state, verification references and
-measurements needed to continue. Exclude credentials, raw conversations,
-full command output and screenshots from checkpoints. A host may send the
-selected context to its model provider. Disclose this before enabling handoff.
-Local storage alone does not imply offline inference.
+Every step sends the goal, current instruction, step number and contents of all
+approved files to the selected host. Its provider, authentication, retention,
+billing and administrative settings apply. Do not include secrets. This is not
+an offline model or a security boundary against a malicious local user.
+Inspect proposals and changes before publishing them. No code is committed by
+the runner.

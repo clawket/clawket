@@ -21,3 +21,6 @@ node_modules/
 .codegate/
 .local/
 *.sqlite-journal
+
+__pycache__/
+*.pyc

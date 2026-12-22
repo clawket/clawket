@@ -17,8 +17,13 @@ jobs:
           persist-credentials: false
       - name: Check the change for whitespace errors
         run: git diff --check HEAD^ HEAD
-      - name: Replay v4 session rules
-        run: python3 tests/test_design.py
+      - name: Run session design and runtime regressions
+        run: python3 -B -m unittest discover -s tests
+      - name: Package both local marketplaces
+        run: |
+          python3 tools/package.py "$RUNNER_TEMP/clawket-market"
+          cd "$RUNNER_TEMP/clawket-market/plugins/clawket"
+          python3 -B -m clawket --help
       - name: Check local documentation links
         run: |
           python3 - <<'PY'

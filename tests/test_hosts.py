@@ -1,0 +1,188 @@
+"""Host protocol regressions. Optional integration tests only use local fake providers."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from contextlib import closing
+from unittest.mock import patch
+import tempfile
+import threading
+import unittest
+
+from clawket import hosts, plan, runner, store
+from clawket.hosts import command, parse
+
+
+def stream(*events):
+    return "\n".join(json.dumps(event) for event in events)
+
+
+ANSWER = {"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}
+DONE = {"type": "turn.completed", "usage": {
+    "input_tokens": 100, "cached_input_tokens": 10, "output_tokens": 2,
+}}
+CLAUDE = {"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+          "stop_reason": "end_turn", "usage": {
+              "input_tokens": 70, "cache_creation_input_tokens": 20,
+              "cache_read_input_tokens": 10, "output_tokens": 2,
+          }}
+
+
+class SessionResults(unittest.TestCase):
+    def test_totals_include_cache_once(self):
+        for host, out in [("codex", stream(ANSWER, DONE)), ("claude", stream(CLAUDE))]:
+            self.assertEqual(parse(host, out), ("ok", {"input": 100, "cached": 10, "output": 2}))
+
+    def test_usage_is_not_raw_transcript(self):
+        usage = {"input_tokens": True, "output_tokens": -2, "text": "PRIVATE"}
+        self.assertEqual(parse("codex", stream(ANSWER, DONE | {"usage": usage})), ("ok", {}))
+
+    def test_codex_fails_closed(self):
+        for out in [
+            stream(ANSWER), stream(DONE), stream(ANSWER, DONE, DONE),
+            stream(ANSWER, {"type": "turn.failed"}, DONE),
+            stream(ANSWER, {"type": "turn.started"}, DONE),
+            stream({"type": "item.completed", "item": {"type": "command_execution"}}, ANSWER, DONE),
+        ]:
+            with self.assertRaises(ValueError):
+                parse("codex", out)
+
+    def test_claude_fails_closed(self):
+        for change in [
+            {"subtype": "error_max_turns"}, {"is_error": True}, {"stop_reason": "max_tokens"},
+            {"permission_denials": ["x"]}, {"result": " "},
+        ]:
+            with self.assertRaises(ValueError):
+                parse("claude", stream(CLAUDE | change))
+
+    def test_unknown_host(self):
+        with self.assertRaises(ValueError):
+            command("other")
+
+
+class LocalProvider(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        self.server.requests.append(body)
+        reply = self.server.reply(body)
+        if "responses" in self.path:
+            events = [
+                {"type": "response.created", "response": {"id": "resp_123"}},
+                {"type": "response.output_item.done", "item": {
+                    "type": "message", "role": "assistant", "status": "completed", "id": "msg_123",
+                    "content": [{"type": "output_text", "text": reply}],
+                }},
+                {"type": "response.completed", "response": {
+                    "id": "resp_123", "status": "completed", "usage": {
+                        "input_tokens": 100, "input_tokens_details": {"cached_tokens": 10},
+                        "output_tokens": 2, "output_tokens_details": {"reasoning_tokens": 0},
+                        "total_tokens": 102,
+                    },
+                }},
+            ]
+        else:
+            events = [
+                {"type": "message_start", "message": {
+                    "id": "msg_123", "model": body["model"], "role": "assistant",
+                    "type": "message", "content": [], "usage": {"input_tokens": 100, "output_tokens": 0},
+                }},
+                {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": reply}},
+                {"type": "content_block_stop", "index": 0},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                 "usage": {"output_tokens": 2}},
+                {"type": "message_stop"},
+            ]
+        data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@unittest.skipUnless(os.getenv("CLAWKET_TEST_HOSTS") == "1", "requires installed host CLIs")
+class OfflineClients(unittest.TestCase):
+    def test_fresh_sessions(self):
+        scratch = Path(".local/tmp").resolve()
+        scratch.mkdir(parents=True, exist_ok=True)
+        with ThreadingHTTPServer(("127.0.0.1", 0), LocalProvider) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}"
+
+            def local_command(host):
+                args = command(host)
+                if host == "codex":
+                    args[-1:-1] = [
+                        "-c", 'model_provider="mock"', "-c", 'model_providers.mock.name="mock"',
+                        "-c", f'model_providers.mock.base_url="{url}"',
+                        "-c", 'model_providers.mock.wire_api="responses"', "--model", "gpt-5",
+                    ]
+                return args
+
+            try:
+                for host in ("claude", "codex"):
+                    with self.subTest(host=host), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+                        temp = Path(tmp) / "scratch"
+                        temp.mkdir()
+                        env = dict(HOME=tmp, PATH=os.environ["PATH"], TMPDIR=str(temp),
+                                   ANTHROPIC_API_KEY="local-test", ANTHROPIC_BASE_URL=url,
+                                   HTTPS_PROXY="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1",
+                                   NO_PROXY="127.0.0.1", GIT_ALLOW_PROTOCOL="file",
+                                   CLAUDE_CONFIG_DIR=tmp, CODEX_HOME=tmp,
+                                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1")
+                        with patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", str(temp)), \
+                                patch.object(hosts, "command", local_command):
+                            self.exercise(host, Path(tmp), server)
+            finally:
+                server.shutdown()
+
+    def exercise(self, host, base, server):
+        project = base / "work"
+        project.mkdir()
+        target = project / "report"
+        target.write_text("initial")
+        steps = []
+        for goal, expected in [("add header", "HEADER"), ("add body", "BODY")]:
+            check = base / (expected + ".py")
+            check.write_text("import json, sys\n"
+                             f"if {expected!r} in json.load(sys.stdin)['report']: print('PASS')\n")
+            steps.append({"goal": goal, "check": str(check)})
+        task = base / "task.json"
+        task.write_text(json.dumps({"root": str(project), "host": host, "goal": "edit report",
+                                    "steps": steps, "write": ["report"], "max_restarts": 1}))
+        server.requests = []
+        server.reply = lambda req: json.dumps({"changes": {
+            "report": "HEADER BODY" if "add body" in json.dumps(req) else "HEADER"
+        }})
+        with closing(store.connect(project)) as db:
+            self.assertEqual(runner.run(db, plan.load(task), "run"), "review")
+            row = store.latest(db, project)
+            self.assertEqual((row["step"], row["generation"], row["owner"], row["child"]),
+                             (2, 2, None, None))
+            self.assertEqual(target.read_text(), "HEADER BODY")
+            self.assertEqual(len(server.requests), 2)
+            self.assertIn("HEADER", json.dumps(server.requests[1]))
+            for req in server.requests:
+                tools = {tool.get("name", tool["type"]) for tool in req.get("tools", [])}
+                self.assertLessEqual(tools, {"message_user"} if host == "codex" else set())
+                if host == "claude":
+                    self.assertIn("Only propose changes", json.dumps(req))
+            self.assertEqual(runner.run(db, plan.load(task), "review"), "done")
+            self.assertEqual(len(server.requests), 2)
+
+            server.reply = lambda _: json.dumps({"changes": {"report": "HEADER", "other": "denied"}})
+            with self.assertRaisesRegex(ValueError, "scope"):
+                runner.run(db, plan.load(task), "run")
+            self.assertEqual(store.latest(db, project)["state"], "paused")
+            self.assertFalse((project / "other").exists())
+            self.assertEqual(target.read_text(), "HEADER BODY")
+
+            server.reply = lambda _: '{"blocked":true}'
+            with self.assertRaisesRegex(ValueError, "blocked"):
+                runner.run(db, plan.load(task), "resume")
+            self.assertEqual(store.latest(db, project)["state"], "paused")
+            self.assertEqual(target.read_text(), "HEADER BODY")

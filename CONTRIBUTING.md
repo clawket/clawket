@@ -12,3 +12,15 @@ Run fixtures in isolated storage. Report which hosts were exercised and any
 untested assumptions. Preserve required checks and independent review.
 
 Follow [the release process](RELEASING.md) for promotion.
+
+## Runtime checks
+
+Run `python3 -B -m unittest discover -s tests` from the checkout. With the
+two CLIs available, set `CLAWKET_TEST_HOSTS=1` on that command. The host test
+uses isolated settings and a loopback provider with synthetic replies. It
+checks handoff, previously verified output, host tool availability and refusal
+of out-of-scope edits without using a live account.
+
+Build into a new ignored path using `python3 tools/package.py .local/tmp/market`.
+Check each marketplace and plugin in an isolated profile. Never install the
+candidate over an active v3 profile for testing.
