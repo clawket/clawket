@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 
+from clawket import runner
 from clawket.plan import load
 from clawket.store import Job, claim, connect, control, latest, transaction
 from unittest.mock import patch
@@ -358,6 +359,37 @@ class ManagedRun(unittest.TestCase):
             finally:
                 if p.poll() is None:
                     p.terminate()
+
+    def interrupt_with_descendant(self, *, exits):
+        self.save(goal="hang", mode="tools")
+        stop, alive = runner.stop_group, runner.alive
+
+        def stop_then_linger(proc):
+            stop(proc)
+            # The host exited, but its bridge may still be waiting to be reaped.
+            probes = iter([True])
+            state.side_effect = lambda pid: next(probes, not exits)
+
+        with patch.dict(os.environ, self.env), patch.object(tempfile, "tempdir", str(self.base)), \
+                patch.object(runner, "alive", side_effect=alive) as state, \
+                patch.object(runner, "stop_group", side_effect=stop_then_linger), \
+                patch.object(runner.Workspace, "poll", side_effect=runner.RepeatedFailure("unchanged")):
+            db = connect(self.root)
+            self.addCleanup(db.close)
+            with self.assertRaises(runner.RepeatedFailure):
+                runner.run(db, load(self.task), "run")
+        self.assertEqual(self.target.read_text(), "value")
+        return self.status()
+
+    def test_delayed_bridge_exit_preserves_pause_reason(self):
+        row = self.interrupt_with_descendant(exits=True)
+        self.assertEqual((row["state"], row.get("stopped_at"), row["child"], row["owner"]),
+                         ("paused", "repeated_failure", None, None))
+
+    def test_unconfirmed_bridge_exit_keeps_reservation(self):
+        row = self.interrupt_with_descendant(exits=False)
+        self.assertTrue(row["child"] and row["owner"])
+        self.cli(*self.args("resume"), ok=False)
 
     def test_stale_generation_and_overlap(self):
         with patch.dict(os.environ, self.env):

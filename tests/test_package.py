@@ -18,13 +18,16 @@ class Distribution(unittest.TestCase):
             for folder, manifest in ((".agents/plugins", ".codex-plugin"),
                                      (".claude-plugin", ".claude-plugin")):
                 spec = json.loads((dist / folder / "marketplace.json").read_text())
+                self.assertEqual(spec["name"], "clawket")
                 plugin, = spec["plugins"]
+                self.assertEqual(plugin["name"], "clawket")
                 source = plugin["source"]
                 root = dist / (source if isinstance(source, str) else source["path"])
                 self.assertEqual(json.loads((root / manifest / "plugin.json").read_text())["name"],
                                  plugin["name"])
                 self.assertFalse((root / ".local").exists())
                 self.assertFalse((root / ".git").exists())
+                self.assertFalse((root / ".claude-plugin/marketplace.json").exists())
                 self.assertTrue((root / "hooks/hooks.json").is_file())
                 self.assertTrue((root / "skills/manage/SKILL.md").is_file())
             subprocess.run([sys.executable, "-B", "-m", "clawket", "--help"], cwd=root,

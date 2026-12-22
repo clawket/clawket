@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.0
+
+- Run scoped changes with Claude Code or Codex. One supervisor checks permissions and verifies each step before a fresh session can take over.
+- Continue related steps together, resume in cmux, inspect reported usage and recover interrupted file replacements.
+- Install `clawket@clawket` from Git or a verified standalone marketplace ZIP.
+- **Breaking change.** The v3 dashboard, daemon and task board are retired. Back up v3 and finish active work before upgrading. v4 stores new jobs separately and leaves v3 history untouched. See the [upgrade guide](README.md#install-or-upgrade).
+
 ## 4.0.0-rc.2 · local candidate
 
 - Restrict edits by step and continue through related checks in one tools session.

@@ -96,7 +96,8 @@ else:
         self.assertEqual((self.root / "frame").read_text(), "0")
         self.attempt([["frame", "0", "8"], None, ["style", "0", "1"], None, None], "resume", ok=False)
         status = json.loads(self.cli("status", self.root))
-        self.assertEqual((status["stopped_at"], status["step"]), ("repeated_failure", 0))
+        self.assertEqual((status["state"], status.get("stopped_at"), status["step"],
+                          status["child"], status["owner"]), ("paused", "repeated_failure", 0, None, None))
         self.assertEqual([p.read_text() for p in self.root.iterdir()], ["0"] * 3)
         self.assertEqual(self.attempt(self.both, "resume"), "review")
         self.assertEqual(self.attempt([], "review"), "done")
