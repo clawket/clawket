@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .bridge import plugin_version
 from .plan import digest, load
+from .recovery import resolve
 from .report import usage
 from .runner import run
 from .store import connect, control, latest
@@ -30,7 +31,7 @@ def main():
         if mode in ("run", "resume"):
             command.add_argument("--terminal", choices=("cmux",),
                                  help="start in a new unfocused cmux workspace")
-    for mode in ("status", "cancel", "recover"):
+    for mode in ("status", "cancel", "recover", "resolve"):
         command = commands.add_parser(mode)
         command.add_argument("root", type=Path)
         if mode != "status":
@@ -41,6 +42,11 @@ def main():
             view.add_argument("--sessions", action="store_true", help="show usage per model dispatch")
         if mode == "recover":
             command.add_argument("--confirm-stopped", action="store_true")
+        if mode == "resolve":
+            choice = command.add_mutually_exclusive_group(required=True)
+            choice.add_argument("--restore", action="store_true", help="undo matching writes from approved backup")
+            choice.add_argument("--keep", action="store_true", help="keep the current tree and close this job")
+            command.add_argument("--approve", help="omit to preview the resolution")
     args = parser.parse_args()
     if hasattr(args, "task"):
         plan = load(args.task)
@@ -68,6 +74,9 @@ def main():
                 print("no managed task")
                 return
             print(json.dumps(usage(db, row, brief=args.brief, sessions=args.sessions), indent=2))
+        elif args.mode == "resolve":
+            result = resolve(db, root, args.job_id, "restore" if args.restore else "keep", args.approve)
+            print(json.dumps(result, indent=2))
         else:
             print(control(db, root, args.mode, args.job_id, confirmed=getattr(args, "confirm_stopped", False)))
 

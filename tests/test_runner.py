@@ -107,6 +107,9 @@ class ManagedRun(unittest.TestCase):
         self.assertEqual((small["dispatches"], small["total_steps"], small["uncached_input"]), (2, 2, 10))
         self.assertEqual(small["model"], "test-model")
         self.assertEqual(small["reported_usage"], {"input": 200, "cached": 190, "output": 8})
+        self.assertEqual(small["metrics"]["tokens_to_pass"], 208)
+        self.assertEqual(small["metrics"]["prefilter"], dict(tested=2, rejected=0, rate=0))
+        self.assertIsNone(small["metrics"]["convergence"]["rate"])
         self.assertEqual([s["step"] for s in sessions], [1, 2])
         self.assertEqual([s["result"] for s in sessions], ["checkpoint", "review"])
         self.assertEqual([s["uncached_input"] for s in sessions], [5, 5])
@@ -119,6 +122,8 @@ class ManagedRun(unittest.TestCase):
         self.assertEqual(row["reported_usage"], {"input": 100, "output": 4})
         self.assertNotIn("uncached_input", row)
         self.assertEqual(row["missing_reports"], {"input": 1, "cached": 2, "output": 1})
+        self.cli(*self.args("review"))
+        self.assertIsNone(self.status()["metrics"]["tokens_to_pass"])
 
     def test_nonzero_host_exit_preserves_usage_without_publication(self):
         self.save(goal="host_error")
@@ -262,6 +267,8 @@ class ManagedRun(unittest.TestCase):
         self.cli(*self.args(), ok=False)
         self.assertEqual(self.target.read_text(), "value")
         self.assertEqual(self.status()["state"], "paused")
+        self.assertEqual(self.status()["metrics"]["prefilter"]["rejected"], 0)
+        self.assertIsNone(self.status()["metrics"]["tokens_to_pass"])
 
     def test_stale_approval_and_review(self):
         args = self.args()
@@ -282,6 +289,48 @@ class ManagedRun(unittest.TestCase):
             self.assertEqual(self.target.read_text(), "value")
             self.assertEqual((self.root / "ref").read_text(), "original")
             self.assertEqual(self.cli("cancel", self.root, self.status()["id"]), "cancelled")
+
+    def test_approved_future_file_cannot_be_published_early(self):
+        self.steps[0]["write"] = ["target"]
+        self.steps[1]["write"] = ["ref"]
+        self.save(goal="escape", read=[], write=["target", "ref"])
+        self.cli(*self.args(), ok=False)
+        self.assertEqual(self.status()["step"], 0)
+        self.assertEqual(self.target.read_text(), "value")
+        self.assertEqual((self.root / "ref").read_text(), "original")
+        self.assertEqual(self.cli("cancel", self.root, self.status()["id"]), "cancelled")
+
+        # A valid first step cannot authorize editing a locked path in the second.
+        self.save(goal="append")
+        self.cli(*self.args(), ok=False)
+        self.assertEqual(self.status()["step"], 1)
+        self.assertEqual(self.target.read_text(), "value0")
+        self.assertEqual((self.root / "ref").read_text(), "original")
+
+    def test_ambiguous_or_expanded_step_permissions_are_rejected(self):
+        for fields in (dict(write=[]), dict(write=["ref"]), dict(write=["target", "target"]),
+                       dict(write=["target"]), dict(handoff=False), dict(handoff="false"),
+                       dict(note="secret"), dict(note={"decision": "missing reason"})):
+            with self.subTest(fields=fields):
+                self.save(steps=[self.steps[0] | fields, self.steps[1]])
+                self.cli("plan", self.task, ok=False)
+        self.save(steps=[self.steps[0] | dict(handoff=False)], mode="tools")
+        self.cli("plan", self.task, ok=False)
+
+    def test_handoff_note_and_latest_check_are_bound_to_confirmed_inputs(self):
+        note = {"decision": "keep spaces", "reason": "fixed width", "pending": "check total"}
+        (self.root / "ref").write_text(json.dumps(note))
+        self.steps[0]["note"] = "ref"
+        self.save(max_restarts=0)
+        self.assertEqual(self.cli(*self.args()), "paused")
+        first = self.status()
+        self.assertNotIn("fixed width", json.dumps(first))
+        from clawket.plan import prompt
+        req = json.loads(prompt(load(self.task), 1))
+        self.assertEqual(req["note"], note)
+        proof = next(e["detail"] for e in first["events"] if e["action"] == "passed")
+        self.assertEqual(req["evidence"], {k: proof[k] for k in ("check", "inputs")})
+        self.assertEqual(self.cli(*self.args("resume")), "review")
 
     def test_live_cancellation_and_second_runner(self):
         self.save(goal="hang")

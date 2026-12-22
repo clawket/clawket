@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from .bridge import MAX_MESSAGE, TOOLS, write_json
+from .feedback import CheckFailure, RepeatedFailure
 from .plan import digest
 from .scope import MAX_FILE, MAX_TOTAL
 
@@ -24,10 +25,17 @@ def positive(n):
 class Workspace:
     def __init__(self, plan, job, index):
         self.plan, self.job, self.index = plan, job, index
+        self.start = index
+        self.baseline = plan.files
         self.files = plan.files.copy()
         self.replies = {}
         self.requests = 0
         self.checked = None
+        self.failures = {}
+        self.denied = set()
+        self.refusals = []
+        self.proof = {}
+        self.previous_error = None
 
     @property
     def edits(self):
@@ -35,7 +43,7 @@ class Workspace:
 
     def authorize(self):
         row = self.job.current()
-        if (row["state"] != "running" or row["step"] != self.index
+        if (row["state"] != "running" or row["step"] != self.start
                 or row["version"] != self.plan.approval or not row["child"]):
             raise ValueError("stale session")
         self.plan.confirm()
@@ -81,7 +89,7 @@ class Workspace:
             require(isinstance(item, dict) and item.keys() == {"path", "old", "new"})
             require(all(isinstance(v, str) for v in item.values()))
             name, old, new = item["path"], item["old"], item["new"]
-            require(name in self.plan.task["write"], "write outside scope")
+            require(name in self.plan.writable(self.index), "write outside scope for this step")
             current = staged[name]
             if not current:
                 require(not old, "empty or new file needs empty old text")
@@ -96,16 +104,61 @@ class Workspace:
         require(staged != self.files, "no change")
         self.files = staged
         self.checked = None
+        self.proof = {}
         return "Staged. Run verify before finishing."
+
+    def measure(self, key, target, actual):
+        # Only persist a comparison, never the project measurements or labels.
+        if type(target) not in (int, float) or type(actual) not in (int, float):
+            self.previous_error = None
+            return
+        error = abs(target - actual)
+        if self.previous_error and self.previous_error[0] == (key, target):
+            self.job.event("compared", {"stage": self.index + 1, "improved": error < self.previous_error[1]})
+        self.previous_error = ((key, target), error)
+
+    def verify_stage(self, verify):
+        require(self.files != self.baseline, "no edits to verify for this step")
+        if self.checked is False:
+            raise RepeatedFailure("same failed draft, edit before verifying again")
+        if self.checked is None:
+            try:
+                result = verify(self.files)
+                if not result:
+                    raise CheckFailure(None, {})
+            except CheckFailure as exc:
+                self.checked = False
+                key = (exc.check, exc.detail["rule"], exc.detail.get("path"))
+                self.measure((key, exc.detail.get("line"), exc.detail.get("unit")),
+                             exc.detail.get("expected"), exc.detail.get("actual"))
+                self.failures[key] = self.failures.get(key, 0) + 1
+                if self.failures[key] >= 3:
+                    raise RepeatedFailure("same check and rule failed three times in this step") from exc
+                return exc.response(self.plan.writable(self.index))
+            self.checked = True
+            self.proof = result if isinstance(result, dict) else {}
+            self.measure("error", 0, self.proof.get("metrics", {}).get("error"))
+        result = {"status": "PASS"}
+        if self.proof:
+            result["metrics"] = self.proof["metrics"]
+        if self.plan.task["steps"][self.index].get("handoff") is False:
+            self.authorize()
+            following = self.plan.stage(self.index + 1, self.files)
+            self.job.event("advanced", {"verified": self.index + 1, "inputs": digest(self.files)})
+            self.index += 1
+            self.baseline = self.files
+            self.failures.clear()
+            self.previous_error = None
+            self.checked = None
+            result["next"] = following
+        return "PASS" if len(result) == 1 else json.dumps(result, ensure_ascii=False)
 
     def dispatch(self, name, args, verify=None):
         self.authorize()
         require(isinstance(name, str) and name in TOOLS and isinstance(args, dict))
         if name == "verify":
-            require(not args and verify and self.edits, "no edits to verify")
-            if self.checked is None:
-                self.checked = verify(self.files)
-            return "PASS" if self.checked else "FAIL. Correct the draft and run verify again."
+            require(not args and verify)
+            return self.verify_stage(verify)
         result = {"read": self.read, "edit": self.edit, "search": self.search}[name](args)
         return result if len(result) <= 12000 else result[:12000] + "\nTruncated. Request fewer lines."
 
@@ -136,11 +189,19 @@ class Workspace:
             text = self.dispatch(name, request["args"], verify)
             failed = False
         except ToolError as exc:
+            signature = digest([name, request.get("args"), self.index, self.files])
+            if signature in self.denied:
+                raise RepeatedFailure("same invalid tool request without progress") from exc
+            self.denied.add(signature)
             text = str(exc)
             failed = True
         self.authorize()
         safe_name = name if isinstance(name, str) and name in TOOLS else "unknown"
         self.job.event("denied" if failed else "tool", {"name": safe_name, "chars": len(text)})
         reply = {"content": [{"type": "text", "text": text}], "isError": failed}
+        if failed:
+            self.refusals.append((name, request["args"], reply["content"]))
+        if not failed and name == "verify" and "png" in self.proof:
+            reply["content"].append({"type": "image", "mimeType": "image/png", "data": self.proof["png"]})
         self.replies[call] = (key, reply)
         write_json(folder / "response", reply)

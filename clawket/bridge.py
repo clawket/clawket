@@ -29,7 +29,8 @@ TOOLS = {
     "edit": ("Stage exact text edits as one batch. old must match once. Use empty old for a new or empty file.",
              schema(["edits"], edits=dict(type="array", minItems=1, maxItems=32, items=schema(
                  ["path", "old", "new"], path=TEXT, old=TEXT, new=TEXT)))),
-    "verify": ("Run the approved checks on staged contents. No shell commands.", schema([])),
+    "verify": ("Check this draft. Follow next on PASS, otherwise finish with READY. "
+               "On FAIL correct the draft before retrying.", schema([])),
 }
 
 

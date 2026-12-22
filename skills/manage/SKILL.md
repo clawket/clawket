@@ -17,9 +17,19 @@ of an existing approval.
 
 Prefer `"mode": "tools"` for scoped search, partial reads, edits and verification.
 Omitting the mode sends all approved contents in a single proposal prompt.
-Group related edits into one independently verifiable step. Default to zero
-automatic restarts. Each fresh session has overhead and can still use cached
-input. Explain any suggested split and the cost of starting a new session.
+Keep a simple change in one step. When ordering matters, specify an explicit
+`write` subset on every step. Put lasting constraints in checks. For related
+steps use `"handoff": false` on a non-final tools step to continue after its
+check in the same draft. Count only actual fresh-session boundaries towards
+`max_restarts`. Default to zero. Explain the extra cost of a fresh session.
+For an independent handoff, include only a short decision, reason and any
+pending item in the preceding step's `note`. Avoid repeating the task list.
+
+Explain optional data sharing before proposing it. Use approved checks for
+numeric failure details. Add project evidence only for work that needs it.
+Images and private recovery copies require separate opt-ins in the task.
+On interrupted publication, have the user inspect status and the resolution
+preview. Never approve restoration or disposal of a backup for the user.
 
 Show the human these terminal commands with the actual plugin root and task
 path quoted. Leave DIGEST for them to fill in after reviewing the plan.

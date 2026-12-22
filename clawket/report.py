@@ -1,6 +1,7 @@
 """Per-dispatch usage from local evidence, including failed and unreported attempts."""
 import json
 from datetime import datetime
+from .recovery import publication_status
 
 
 def usage(db, row, *, brief=False, sessions=False):
@@ -8,6 +9,10 @@ def usage(db, row, *, brief=False, sessions=False):
         "SELECT * FROM events WHERE job=? ORDER BY rowid", (row["id"],))]
     attempts = {}
     info = {}
+    screened = rejected = compared = improved = 0
+    publication = publication_status(db, row, brief or sessions)
+    if publication:
+        info["publication"] = publication
     for event in events:
         action, generation = event["action"], event["generation"]
         data = event["detail"] if isinstance(event["detail"], dict) else {}
@@ -17,6 +22,13 @@ def usage(db, row, *, brief=False, sessions=False):
             info.pop("stopped_at", None)
         if action == "cmux":
             info["cmux"] = data
+        if action == "screened":
+            screened += 1
+        if action == "failed" and data.get("kind") in ("check", "note"):
+            rejected += 1
+        if action == "compared":
+            compared += 1
+            improved += int(data["improved"])
         if action in ("paused", "cancelled"):
             info["stopped_at"] = data.get("phase", event["detail"] if isinstance(
                 event["detail"], str) else "unknown")
@@ -28,6 +40,8 @@ def usage(db, row, *, brief=False, sessions=False):
             continue
         if action == "usage":
             attempt["reported_usage"] = data
+        if action == "advanced":
+            attempt["last_step"] = data["verified"] + 1
         if action in ("tool", "denied"):
             attempt["tools" if action == "tool" else "denied"] += 1
         if action in ("done", "review", "checkpoint", "paused", "cancelled") and "result" not in attempt:
@@ -48,6 +62,13 @@ def usage(db, row, *, brief=False, sessions=False):
             attempt["uncached_input"] = counts["input"] - counts["cached"]
     if attempts and not missing["input"] and not missing["cached"]:
         info["uncached_input"] = totals["input"] - totals["cached"]
+    tested = screened + rejected
+    complete = row["state"] == "done" and attempts and not missing["input"] and not missing["output"]
+    info["metrics"] = {
+        "prefilter": {"tested": tested, "rejected": rejected, "rate": rejected / tested if tested else None},
+        "convergence": {"compared": compared, "improved": improved, "rate": improved / compared if compared else None},
+        "tokens_to_pass": totals["input"] + totals["output"] if complete else None,
+    }
     if sessions:
         info["sessions"] = list(attempts.values())
     if not brief and not sessions:

@@ -56,7 +56,15 @@ def require_all(state, event, facts, target):
 
 tool = "소유 승인 범위내 효과확인 호스트준비"
 require_all("실행 중", "조회", tool, "실행 중")
-require_all("실행 중", "변경", tool + " 미처리", "실행 중")
+write = tool + " 미처리 단계허용"
+require_all("실행 중", "변경", write, "실행 중")
+# A later file may be in the approved task but still locked at this step.
+check("실행 중", "변경", tool + " 미처리", None)
+advance = "소유 승인 버전일치 단계검증 진전 잔여작업 세션유지"
+require_all("실행 중", "단계전환", advance, "실행 중")
+check("실행 중", "단계전환", tool, None)
+check("실행 중", "반복실패", "소유 동일실패", "일시 정지")
+check("실행 중", "반복실패", "동일실패", None)
 check("실행 중", "권한확대", tool, None)
 check("실행 중", "미분류", tool, None)
 
@@ -68,7 +76,6 @@ check("실행 중", "예약", admit, None)
 check("실행 중", "변경", tool, None)
 
 # 5. Quiesce before recording the verified checkpoint.
-write = tool + " 미처리"
 freeze = "소유 승인 자동인계 잔여작업 진전 예산내"
 save = "소유 승인 쓰기종료 부분검증 버전일치 공개가능 저장성공"
 require_all("실행 중", "인계요청", freeze, "정리 중")
@@ -90,8 +97,13 @@ active = ("예약됨", "시작 중", "실행 중", "정리 중", "인계 중")
 for state in active:
     require_all(state, "중지", "현재실행", "일시 정지")
     require_all(state, "취소", "사용자", "취소됨")
-resume = admit + " 사용자 정리확인 재검토"
+resume = admit + " 사용자 정리확인 재검토 반영대조"
 require_all("일시 정지", "재개", resume, "예약됨")
+restore = "유휴 사용자 정리확인 원본승인 대상일치 복원승인"
+require_all("일시 정지", "복원", restore, "일시 정지")
+check("실행 중", "복원", restore, None)
+require_all("일시 정지", "보존종료", "유휴 사용자 정리확인 대상일치 보존승인", "취소됨")
+check("일시 정지", "보존종료", restore, None)
 for event, facts in (("재개", resume), ("기동", launch), ("변경", write)):
     check("취소됨", event, facts, None)
 check("일시 정지", "교체", rotate, None)
@@ -126,7 +138,8 @@ start = [("예약", admit), ("기동", launch), ("인수", bind)]
 transfer = [("인계요청", freeze), ("저장", save + " 계속허용"),
             ("교체", rotate + " 계속허용"), *start[1:]]
 end = [("완료요청", "소유 승인"), ("확정", finish)]
-for middle in ([], [("압축", "소유 승인")], transfer, transfer * 2):
+inline = [("변경", write), ("단계전환", advance)]
+for middle in ([], [("압축", "소유 승인")], transfer, transfer * 2, inline, inline + transfer):
     state = "대기"
     for event, facts in start + middle + end:
         state = step(state, event, set(facts.split()))
@@ -141,10 +154,11 @@ states = {"대기", *active, "검증 중", "일시 정지", "완료", "취소됨
 for state in states:
     if state != "실행 중":
         check(state, "변경", all_facts, None)
+        check(state, "단계전환", all_facts, None)
     if state != "예약됨":
         check(state, "기동", all_facts, None)
     if state not in ("완료", "취소됨"):
-        require_all(state, "취소", "사용자", "취소됨")
+        require_all(state, "취소", "사용자 반영대조" if state == "일시 정지" else "사용자", "취소됨")
 for state in ("완료", "취소됨"):
     for event in {key[1] for key in rules}:
         check(state, event, all_facts, None)

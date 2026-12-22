@@ -4,7 +4,7 @@
 
 Run a sequence of scoped text changes with Claude Code or Codex from a normal
 terminal, including one inside cmux or Orca. One supervisor owns the project.
-Each step gets a fresh CLI process, the goal, the step and the approved files.
+Use a single session for related checks or start a fresh CLI at a verified boundary.
 No previous transcript, dashboard, background daemon or model API client is required.
 
 ## Start locally
@@ -41,9 +41,9 @@ if json.load(sys.stdin)["greeting.txt"] == "Hello\n":
 
 Checks run locally with your user privileges. Inspect their source. Never
 execute generated code from the input. The model cannot select these checks.
-A step must change a file and pass its check plus all earlier checks before
-the supervisor publishes it. Use distinct milestones. To continue automatically
-through three steps set `max_restarts` to 2. It defaults to zero.
+A step must change a file and pass its check plus all earlier checks. Each
+automatic switch to a fresh session uses one `max_restarts` credit. The
+default budget is zero.
 
 Use `"mode": "tools"` for coding. The first prompt lists paths. The host can
 search, read ranges, edit an in-memory draft and verify it through four scoped
@@ -60,6 +60,66 @@ read or write list and the check's JSON input. All projects must be disjoint
 and have approved files. Put the checks and data directory outside them all.
 The runner reserves every project in one transaction. Status and cancellation
 work from either root. Publication remains atomic per file.
+
+## Step permissions and sessions
+
+For ordered work, replace the write list and steps in the example above.
+These two checks run in a single tools session. The style file stays locked
+until the frame passes its check.
+
+```json
+{
+  "write": ["frame.json", "style.json"],
+  "steps": [
+    {"goal": "Fit the frame", "write": ["frame.json"], "check": "/absolute/frame.py",
+     "handoff": false, "note": {"decision": "Keep 8px spacing", "reason": "Match the reference"}},
+    {"goal": "Apply the style", "write": ["style.json"], "check": "/absolute/style.py"}
+  ]
+}
+```
+
+If any step has a write list, give each step a nonempty subset of the task's
+write list. Omitting all step lists preserves task-wide permissions. The host
+can still read all approved files. Checks describe lasting invariants.
+
+Set `"handoff": false` on a non-final tools step to advance within the current
+draft. On success, `verify` returns `next` with a new goal and write list.
+Only a final PASS for this group allows READY. Until the host exits, no file
+in the group is published. On interruption resume from the first step in the
+group. By default each step gets a fresh session. Proposal mode always uses
+this default.
+
+The next step gets the preceding goal excerpt, check and input fingerprints
+and an optional `note`. Supply a short `decision`, `reason` and optionally
+`pending`, each on one line up to 240 characters. Alternatively set `note`
+to an approved relative file containing the same JSON object. This lets the
+preceding step document a decision as part of its verified changes.
+
+## Feedback and project evidence
+
+A check can exit normally with a single failure object. Use a short public
+identifier for the rule and unit, an approved path, and numeric or boolean
+values. The host receives only recognized fields and a suggested action.
+
+```json
+{"status":"FAIL","rule":"spacing","path":"frame.json","line":2,"expected":8,"actual":4,"unit":"px"}
+```
+
+Verifying an unchanged failed draft again or failing the same check, rule
+and path three times in one step pauses the job with `repeated_failure`.
+Inspect the cause before resuming.
+
+Only when needed, add `"evidence": {"script": "/absolute/studio.py", "image": true}`
+to a tools step. This trusted script outside the projects receives the same
+candidate JSON after all current checks pass. Print an object such as
+`{"metrics":{"error":2,"gap_px":8}}` with 1–24 named numbers or booleans.
+Only with explicit image permission may it also include a `png` field with
+one Base64 PNG up to 512 KiB and 2048 pixels per dimension. Use 8-bit
+non-interlaced grayscale or RGB with an optional alpha channel. Strip unrelated
+content and metadata. These results go to the host. Use the check to enforce
+any required thresholds.
+
+## Run and review
 
 ```sh
 python3 -m clawket plan /absolute/task.json
@@ -108,6 +168,34 @@ For a normal terminal or Orca, run the command directly without this option.
   `missing_reports` counts absent fields, including attempts still running.
   `uncached_input` appears only when every dispatch reports input and cache.
   These are host counters, not a measure of remaining subscription quota.
+- `metrics.prefilter` counts rejected drafts over tested drafts, excluding
+  rechecks and final review. `convergence` compares consecutive absolute errors
+  within a step for the same numeric rule, target and location or the renderer's
+  `metrics.error`. Rates without observations are null. `tokens_to_pass` adds
+  reported input and output across all attempts only after completion and
+  only with complete input and output reporting.
+
+### Interrupted file replacements
+
+By default Clawket records file fingerprints and identities. Opt in to a
+private recovery copy of the affected originals with top-level `"backup": true`
+before approval. Successful publication or explicit resolution removes it.
+
+If status includes `publication`, inspect the file states. Run `recover` first
+after a crash. The runner blocks overlapping work and normal cancellation
+while publication is unresolved. For an approved backup, preview the diff
+and then, only if satisfied, approve that exact choice.
+
+```sh
+python3 -m clawket resolve /absolute/project JOB_ID --restore
+python3 -m clawket resolve /absolute/project JOB_ID --restore --approve DIGEST
+```
+
+Restore skips original files, reverts matching replacements and removes only
+matching creations. A conflict or unreadable target stops restoration. Inspect
+and plan again before resuming. Without a backup, or to preserve current
+files, finish any manual reconciliation and use `--keep` in both commands.
+Approving the keep preview closes the job and discards any recovery copy.
 
 ## Local plugin
 

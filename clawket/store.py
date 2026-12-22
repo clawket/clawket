@@ -1,13 +1,14 @@
 """One live generation per canonical project tree, independent of terminal names."""
 import json
 import os
+import re
 import sqlite3
 import stat
 from contextlib import contextmanager
 from pathlib import Path
 from secrets import token_hex
 
-from .scope import canonical, overlaps
+from .scope import canonical, discard_staging, overlaps
 
 
 def data_dir(*projects):
@@ -40,11 +41,45 @@ def connect(*projects):
             job TEXT PRIMARY KEY, pid INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS linked_roots (
             job TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(job,root));
+        CREATE TABLE IF NOT EXISTS publications (
+            job TEXT PRIMARY KEY, manifest TEXT, backup TEXT);
+        CREATE TABLE IF NOT EXISTS staging (job TEXT NOT NULL, entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS events (
             job TEXT NOT NULL, generation INTEGER NOT NULL, step INTEGER NOT NULL,
             action TEXT NOT NULL, detail TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
+    cleanup_backups(db)
     return db
+
+
+def backup_path(db, token):
+    if not re.fullmatch("[0-9a-f]{32}", token):
+        raise ValueError("invalid backup identifier")
+    path = db.execute("PRAGMA database_list").fetchone()["file"]
+    return Path(path).with_name(f"originals-{token}.json")
+
+
+def clear_staging(db, job_id):
+    for row in db.execute("SELECT entry FROM staging WHERE job=?", (job_id,)).fetchall():
+        discard_staging(json.loads(row["entry"]))
+    db.execute("DELETE FROM staging WHERE job=?", (job_id,))
+
+
+def cleanup_backups(db):
+    # Only retire copies after the new checkpoint (or resolution) is durable.
+    # A crash between the commit and unlink is handled on the next open.
+    if db.execute("SELECT 1 FROM publications WHERE manifest IS NULL").fetchone():
+        with transaction(db):
+            for row in db.execute("SELECT * FROM publications WHERE manifest IS NULL").fetchall():
+                clear_staging(db, row["job"])
+                if row["backup"]:
+                    backup_path(db, row["backup"]).unlink(missing_ok=True)
+                db.execute("DELETE FROM publications WHERE job=?", (row["job"],))
+
+
+def pending(db, job_id):
+    return db.execute("SELECT * FROM publications WHERE job=? AND manifest IS NOT NULL",
+                      (job_id,)).fetchone()
 
 
 @contextmanager
@@ -102,6 +137,11 @@ class Job:
         with transaction(self.db):
             self.record(action, detail, **fields)
 
+    def register_temp(self, entry):
+        with transaction(self.db):
+            self.current()
+            self.db.execute("INSERT INTO staging VALUES (?,?)", (self.id, json.dumps(entry)))
+
     def rotate(self, version):
         with transaction(self.db):
             row = self.current()
@@ -122,8 +162,11 @@ def claim(db, plan, mode):
             for target in (row["root"], row["linked"]):
                 if target is None:
                     continue
-                if row["owner"] and any(overlaps(p, Path(target)) for p in plan.projects):
-                    raise ValueError("writer reserved; inspect status and recover only after exit")
+                if any(overlaps(p, Path(target)) for p in plan.projects):
+                    if row["owner"]:
+                        raise ValueError("writer reserved; inspect status and recover only after exit")
+                    if pending(db, row["id"]):
+                        raise ValueError("unresolved publication, inspect status and resolve before resuming")
                 if (not old or row["id"] != old["id"] or mode == "run") and any(
                         canonical(p) == canonical(target) for p in plan.projects):
                     raise ValueError("unfinished task; resume, review or cancel first")
@@ -159,6 +202,9 @@ def control(db, root, mode, job_id, *, confirmed=False):
         if mode == "cancel" and row["owner"]:
             db.execute("UPDATE jobs SET stop=1 WHERE id=?", (job_id,))
             return "cancellation requested"
+        unresolved = pending(db, job_id)
+        if mode == "cancel" and unresolved:
+            raise ValueError("resolve the interrupted publication with --keep or --restore first")
         if mode == "recover":
             if not confirmed:
                 raise ValueError("inspect processes and files first, then use --confirm-stopped")
@@ -166,8 +212,9 @@ def control(db, root, mode, job_id, *, confirmed=False):
             if (not row["owner"] or alive(row["owner"]) or alive(-(row["child"] or 0))
                     or (check and alive(-check["pid"]))):
                 raise ValueError("recovery requires a stopped runner and child group")
+            clear_staging(db, job_id)
         db.execute("DELETE FROM checks_in_flight WHERE job=?", (job_id,))
-        state = "cancelled" if mode == "cancel" or row["stop"] else "paused"
+        state = "cancelled" if (mode == "cancel" or row["stop"]) and not unresolved else "paused"
         db.execute("UPDATE jobs SET state=?,owner=NULL,child=NULL WHERE id=?", (state, job_id))
         db.execute("INSERT INTO events(job,generation,step,action,detail) VALUES(?,?,?,?,?)",
                    (job_id, row["generation"], row["step"], state, json.dumps(mode)))

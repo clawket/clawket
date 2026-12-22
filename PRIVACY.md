@@ -14,17 +14,46 @@ raw conversations, file contents, screenshots or verifier output in SQLite.
 Your task and check files remain on disk. The runner uses temporary files for
 child output. Treat the local machine and trusted check scripts as privileged.
 
+During publication the database also holds relative file names, before and
+after fingerprints, temporary file names and filesystem identities. An
+interrupted publication keeps this record until it is resolved. By default
+no recovery copy is saved. With `"backup": true` Clawket stores the affected
+original texts, including uncommitted changes, in a private file next to the
+database (mode 0600). After a successful publication or resolution the file
+is removed. Interrupted cleanup retries on the next database open. This does
+not guarantee secure erasure. A restore preview prints the local diff. Treat
+it as source code and keep it out of shared logs.
+
+Replacement and restoration stage contents in private directories next to
+the targets. Before writing bytes the runner records the temporary directory
+and file identities. After a crash, confirm stopped processes and use
+`recover` to clean matching staging files. Do not share the checkout while
+a job is active or recovery remains pending.
+
 Optional cmux launch records the workspace and surface IDs. A short-lived
 private directory under the data directory carries one launch ticket, including
 paths, the approval digest and a fingerprint of selected host settings. No
 task text or credentials appear in the terminal startup command. Inspect the
 host profile before launching. An account can change within that profile.
 
-Every step sends the goal, current instruction, step number and approved paths.
-In tools mode the host also gets the last completed goal and may read any
+Each step sends the current instruction, step number and approved paths.
+The host receives the task goal, the last verified goal excerpt, fingerprints
+of the preceding check and its inputs, and any approved handoff note. A note
+file must itself be an approved input. In tools mode the host may read any
 approved content on demand, including staged edits. A private temporary
 directory carries requests and replies for that session. In proposal mode
 (the default) the prompt includes every listed file in full.
+
+In tools mode a trusted check can expose a structured failure with a rule
+identifier, approved file name, line, unit and numeric or boolean values.
+An optional evidence script shares named measurements and, only with
+`image: true`, a PNG preview with the host. Review all such scripts before
+approval. Use only public labels and measurements, crop unrelated material
+and strip image metadata at the source. Images can contain sensitive data.
+Clawket keeps fingerprints and comparison outcomes in SQLite. Check and
+renderer processes run with the user's OS permissions in a temporary working
+directory. Keep any required OS isolation and independent review in place.
+
 The selected host's provider, authentication, retention,
 billing and administrative settings apply. Do not include secrets. This is not
 an offline model or a security boundary against a malicious local user.

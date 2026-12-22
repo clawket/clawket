@@ -1,11 +1,15 @@
+from base64 import b64decode, b64encode
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import zlib
 
 from clawket import plan, store
+from clawket.feedback import CheckFailure, RepeatedFailure, diagnostic, evidence
+from clawket.report import usage
 from clawket.workspace import Workspace
 
 
@@ -149,3 +153,66 @@ class ScopedTools(unittest.TestCase):
         (self.root / "ref").write_text("stale")
         with self.assertRaises(ValueError):
             self.call("read", path="ref")
+
+    def test_only_public_diagnostics_and_approved_images(self):
+        safe = dict(status="FAIL", rule="layout", path="code.py", line=1, expected=8, actual=4)
+        self.assertEqual(diagnostic(json.dumps(safe), self.plan.files), safe)
+        for extra in [dict(stdout="private"), dict(actual="private"), dict(path="unlisted"),
+                      dict(rule="private text here"), dict(actual=float("nan")), dict(line=0)]:
+            self.assertEqual(diagnostic(json.dumps(safe | extra), self.plan.files), {})
+        for text in ("private", "{}", '{"status":"FAIL","rule":"x","rule":"y"}', "[" * 1200):
+            self.assertEqual(diagnostic(text, self.plan.files), {})
+        for data in (dict(metrics=dict(private="raw")), dict(metrics=dict(error=float("inf"))),
+                     dict(metrics={}), dict(metrics=dict(pixels=1), extra="raw")):
+            with self.assertRaises(ValueError):
+                evidence(json.dumps(data), True)
+        image = json.dumps(dict(metrics=dict(pixels=1), png="aGVsbG8="))
+        with self.assertRaisesRegex(ValueError, "not approved"):
+            evidence(image, False)
+        with self.assertRaisesRegex(ValueError, "PNG"):
+            evidence(image, True)
+
+    def test_repeated_verify_stops_without_rerunning_checker(self):
+        self.call("edit", edits=[dict(path="empty", old="", new="x")])
+        checker = Mock(side_effect=CheckFailure("id", {"rule": "columns", "path": "ref"}))
+        reply = json.loads(self.ws.dispatch("verify", {}, checker))
+        self.assertEqual(reply["rule"], "columns")
+        self.assertIn("writable", reply["action"])
+        with self.assertRaises(RepeatedFailure):
+            self.ws.dispatch("verify", {}, checker)
+        checker.assert_called_once()
+
+    def test_project_preview_rejects_invalid_pixels_and_removes_metadata(self):
+        png = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+                        "+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
+        def chunk(kind, body):
+            return len(body).to_bytes(4, "big") + kind + body + zlib.crc32(kind + body).to_bytes(4, "big")
+
+        def check(data):
+            return evidence(json.dumps({"metrics": {"px": 1}, "png": b64encode(data).decode()}), True)
+
+        header, end = png[:33], png[-12:]
+        private = chunk(b"tEXt", b"description\0private")
+        self.assertEqual(b64decode(check(header + private + png[33:])["png"]), png)
+        for bad in (header + b"private" + end, header + end, png[:42] + b"x" + png[43:],
+                    header + chunk(b"IDAT", b"private") + end,
+                    header + chunk(b"IDAT", zlib.compress(b"\x00" * 5000)) + end,
+                    header + chunk(b"IDAT", zlib.compress(b"\x09\x00\x00")) + end):
+            with self.assertRaisesRegex(ValueError, "PNG"):
+                check(bad)
+
+    def test_comparisons_only_within_the_same_rule_and_target(self):
+        old = ""
+        for value, rule in [(5, "width"), (8, "other"), (4, "width"), (7, "width")]:
+            self.call("edit", edits=[dict(path="empty", old=old, new=str(value))])
+            old = str(value)
+            check = Mock(side_effect=CheckFailure("id", dict(rule=rule, expected=10, actual=value)))
+            if value == 7:
+                with self.assertRaises(RepeatedFailure):
+                    self.ws.dispatch("verify", {}, check)
+            else:
+                self.ws.dispatch("verify", {}, check)
+        status = usage(self.db, self.job.current())
+        self.assertEqual(status["metrics"]["convergence"], dict(compared=1, improved=1, rate=1))
+        self.assertNotIn("width", str(status))

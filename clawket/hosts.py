@@ -66,9 +66,12 @@ def _tokens(usage: dict, host: str) -> dict:
         n = usage.get(field)
         if type(n) is int and 0 <= n < 2**60:
             counts[name] = n
-    writes = counts.pop("writes", 0)
+    writes = counts.pop("writes", None)
     if host == "claude" and "input" in counts:
-        counts["input"] += writes + counts.get("cached", 0)
+        if writes is None or "cached" not in counts:
+            del counts["input"]
+        else:
+            counts["input"] += writes + counts["cached"]
     if counts.get("cached", 0) > counts.get("input", float("inf")):
         counts.pop("cached")
     return counts
@@ -83,7 +86,7 @@ def reported_usage(host, stdout):
     return _tokens(last.get("usage"), host) if isinstance(last, dict) else {}
 
 
-def parse(host: str, stdout: str, *, tools=False) -> tuple[str, dict]:
+def parse(host: str, stdout: str, *, tools=False, refusals=()) -> tuple[str, dict]:
     """Require one successful terminal event. Never forward raw host diagnostics."""
     if host == "claude":
         result = json.loads(stdout)
@@ -102,6 +105,7 @@ def parse(host: str, stdout: str, *, tools=False) -> tuple[str, dict]:
             raise ValueError("Codex session incomplete")
         text = None
         pending = set()
+        denials = list(refusals)
         for event in events[:-1]:
             kind = event.get("type")
             if kind in ("thread.started", "turn.started"):
@@ -118,8 +122,18 @@ def parse(host: str, stdout: str, *, tools=False) -> tuple[str, dict]:
                 wrapper = (item.get("type") == "tool_call" and item.get("tool") in ("exec", "wait")
                            and item.keys() <= {"id", "type", "tool"})
                 scoped = (item.get("type") == "mcp_tool_call" and item.get("server") == "clawket"
-                          and item.get("tool") in TOOLS
-                          and item.get("status") == ("in_progress" if kind == "item.started" else "completed"))
+                          and item.get("tool") in TOOLS)
+                if scoped and kind == "item.completed" and item.get("status") == "failed":
+                    # Codex marks an MCP isError reply as failed. Only accept a refusal
+                    # actually issued by this session. Transport errors remain fatal.
+                    result = item.get("result")
+                    observed = (item["tool"], item.get("arguments"),
+                                result.get("content") if isinstance(result, dict) else None)
+                    if item.get("error") is not None or observed not in denials:
+                        raise ValueError("unconfirmed tool failure")
+                    denials.remove(observed)
+                elif scoped:
+                    scoped = item.get("status") == ("in_progress" if kind == "item.started" else "completed")
                 if wrapper or scoped:
                     key = (item["type"], item["tool"], item.get("id"))
                     if not isinstance(key[-1], str) or (key in pending) != (kind == "item.completed"):

@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.0-rc.2 · local candidate
+
+- Restrict edits by step and continue through related checks in one tools session.
+- Pass a short decision and evidence reference to the next step. Stop repeated failures.
+- Inspect interrupted file replacements and optionally restore matching originals after approval.
+- Opt in to project measurements and PNG previews. See rejection, improvement and token counts in status.
+- Existing tasks keep one process per step. Resolve any pending publication before switching versions.
+
 ## 4.0.0-rc.1 · local candidate
 
 - Search and edit approved files on demand and verify drafts before publishing.

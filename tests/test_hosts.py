@@ -11,6 +11,7 @@ import unittest
 
 from clawket import hosts, plan, runner, store
 from clawket.hosts import command, parse
+from clawket.report import usage
 
 
 def stream(*events):
@@ -36,6 +37,12 @@ class SessionResults(unittest.TestCase):
     def test_usage_is_not_raw_transcript(self):
         usage = {"input_tokens": True, "output_tokens": -2, "text": "PRIVATE"}
         self.assertEqual(parse("codex", stream(ANSWER, DONE | {"usage": usage})), ("ok", {}))
+
+    def test_incomplete_claude_usage_cannot_imply_zero_cache(self):
+        for field in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+            usage = CLAUDE["usage"].copy()
+            del usage[field]
+            self.assertNotIn("input", parse("claude", stream(CLAUDE | {"usage": usage}))[1])
 
     def test_codex_fails_closed(self):
         for out in [
@@ -79,6 +86,22 @@ class SessionResults(unittest.TestCase):
     def test_unknown_host(self):
         with self.assertRaises(ValueError):
             command("other")
+
+    def test_failed_codex_call_must_match_a_local_refusal(self):
+        content = [{"type": "text", "text": "write outside scope"}]
+        args = {"edits": []}
+        call = dict(id="id", type="mcp_tool_call", server="clawket", tool="edit", arguments=args)
+        start = {"type": "item.started", "item": dict(call, status="in_progress")}
+        failed = {"type": "item.completed", "item": dict(call, status="failed", result=dict(content=content))}
+        raw = stream(start, failed, ANSWER, DONE)
+        refused = [("edit", args, content)]
+        self.assertEqual(parse("codex", raw, tools=True, refusals=refused)[0], "ok")
+        for mismatch in ([], [("read", args, content)], [("edit", {"edits": [{}]}, content)]):
+            with self.assertRaisesRegex(ValueError, "unconfirmed"):
+                parse("codex", raw, tools=True, refusals=mismatch)
+        failed["item"]["error"] = "transport error"
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            parse("codex", stream(start, failed, ANSWER, DONE), tools=True, refusals=refused)
 
 
 class LocalProvider(BaseHTTPRequestHandler):
@@ -181,6 +204,7 @@ class OfflineClients(unittest.TestCase):
                         patch.object(hosts, "command", local_command):
                     self.exercise(host, base, server)
                     self.live_tools(host, base, server)
+                    self.staged_tools(host, base, server)
             finally:
                 server.shutdown()
 
@@ -280,3 +304,63 @@ class OfflineClients(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "without a verified draft"):
                     runner.run(db, plan.load(task), "resume")
                 self.assertEqual(target.read_text(), "HEADER BODY")
+
+    def staged_tools(self, host, base, server):
+        project = base / "stages"
+        project.mkdir()
+        frame, style = project / "frame", project / "style"
+        frame.write_text("initial")
+        style.write_text("plain")
+        structure = base / "structure.py"
+        structure.write_text('''import json, sys
+if json.load(sys.stdin)["frame"] == "aligned":
+    print("PASS")
+else:
+    print(json.dumps(dict(status="FAIL", rule="gap_px", path="frame", line=1, expected=8, actual=4)))
+''')
+        detail = base / "style.py"
+        detail.write_text('import json,sys\nif json.load(sys.stdin)["style"]=="blue": print("PASS")')
+        render = base / "render.py"
+        png = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+               "+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        render.write_text('import json,sys\nassert json.load(sys.stdin)["style"]=="blue"\n'
+                          f'print(json.dumps(dict(metrics=dict(baseline_px=8),png={png!r})))')
+        steps = [dict(goal="frame only", check=str(structure), write=["frame"], handoff=False,
+                      note=dict(decision="keep aligned", reason="match reference")),
+                 dict(goal="apply color", check=str(detail), write=["style"],
+                      evidence=dict(script=str(render), image=True))]
+        task = base / "stages.json"
+        task.write_text(json.dumps(dict(root=str(project), host=host, mode="tools", goal="layout",
+                                        write=["frame", "style"], steps=steps)))
+        def edit(path, old, new):
+            return "edit", dict(edits=[dict(path=path, old=old, new=new)])
+
+        server.requests = []
+        turns = [edit("style", "plain", "early"), edit("frame", "initial", "off"), ("verify", {}),
+                 edit("frame", "off", "aligned"), ("verify", {}), edit("frame", "aligned", "late"),
+                 edit("style", "plain", "blue"), ("verify", {}), "READY"]
+        server.reply = lambda req: turns[len(server.requests) - 1] if len(server.requests) <= len(turns) else "BLOCKED"
+        with closing(store.connect(project)) as db:
+            self.assertEqual(runner.run(db, plan.load(task), "run"), "review")
+            row = store.latest(db, project)
+            self.assertEqual((row["step"], row["generation"], row["remaining"]), (2, 1, 0))
+            report = usage(db, row, sessions=True)
+            self.assertEqual(report["sessions"][0]["last_step"], 2)
+            self.assertEqual(report["metrics"]["prefilter"], dict(tested=3, rejected=1, rate=1/3))
+            self.assertIsNone(report["metrics"]["tokens_to_pass"])
+            self.assertEqual((frame.read_text(), style.read_text()), ("aligned", "blue"))
+            self.assertEqual(len(server.requests), len(turns))
+            requests = [json.dumps(r) for r in server.requests]
+            self.assertNotIn("apply color", requests[0])
+            self.assertIn("outside scope", requests[1])
+            self.assertIn("gap_px", requests[3])
+            self.assertIn("apply color", requests[5])
+            self.assertIn("match reference", requests[5])
+            self.assertIn("baseline_px", requests[-1])
+            self.assertIn(png, requests[-1])
+            events = [tuple(e) for e in db.execute("SELECT action,detail FROM events WHERE job=?", (row["id"],))]
+            self.assertEqual(sum(e[0] == "denied" for e in events), 2)
+            self.assertEqual(sum(e[0] == "evidence" for e in events), 1)
+            for raw in (png, "match reference", "baseline_px", "gap_px"):
+                self.assertNotIn(raw, str(events))
+            self.assertEqual(runner.run(db, plan.load(task), "review"), "done")
