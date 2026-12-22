@@ -1,4 +1,4 @@
-# Clawket v4 로컬 출시 후보
+# Clawket v4
 
 [English](README.md) · [데이터 경계](PRIVACY.md)
 
@@ -120,7 +120,19 @@ python3 -m clawket resolve /absolute/project JOB_ID --restore --approve DIGEST
 
 ## 설치와 제한
 
-소스에서 `python3 tools/package.py /absolute/new-market`을 실행하면 로컬 마켓플레이스가 생성됩니다. [호스트별 설치 명령](README.md)을 참고하세요. 기존 v3와 다른 프로필을 쓰는 것을 권합니다. 실행기만 사용하는 경우 설치할 필요가 없습니다.
+새로 설치할 때는 사용할 호스트에 해당하는 두 줄만 실행하세요. 실행기만 사용하는 경우 플러그인을 설치할 필요가 없습니다.
+
+```sh
+claude plugin marketplace add clawket/clawket
+claude plugin install clawket@clawket
+
+codex plugin marketplace add clawket/clawket
+codex plugin add clawket@clawket
+```
+
+**Claude Code에서 v3를 업데이트하면 기존 보드와 데몬 플러그인이 교체됩니다.** 진행 중인 작업을 마치고 이전 세션을 닫은 뒤 v3 데이터베이스를 백업하세요. 기존 CLI가 있다면 `clawket daemon stop`으로 데몬을 종료하세요. `claude plugin marketplace update clawket`과 `claude plugin update clawket@clawket`을 차례로 실행하고 새 세션을 여세요. v4는 [별도 데이터베이스](PRIVACY.md)를 사용하며 v3 기록을 가져오거나 실행하지 않습니다. 이전 버전이 필요하면 별도 프로필에 [v3.3.0 소스](https://github.com/clawket/clawket/tree/v3.3.0)를 로컬 마켓플레이스로 설치하세요. 같은 프로젝트에 두 버전을 동시에 실행하지 마세요.
+
+특정 버전만 사용하려면 [릴리스](https://github.com/clawket/clawket/releases)에서 마켓플레이스 ZIP과 `provenance.json`, `SHA256SUMS`를 받아 `shasum -a 256 -c SHA256SUMS`로 확인한 뒤 압축을 푸세요. 위 명령의 `clawket/clawket`을 압축을 푼 마켓플레이스의 절대 경로로 바꾸고 해당 디렉터리를 유지하세요. 실행기는 그 안의 `plugins/clawket`에 있습니다. 소스에서는 `python3 tools/package.py /absolute/new-market`으로 만들 수 있습니다. `clawket-v4` 마켓플레이스의 시험판을 설치했다면 스킬이 중복되지 않도록 먼저 제거하세요.
 
 설치 후 호스트에서 새 세션을 열고 `clawket:manage` 스킬로 목표, 수정할 파일, 보존할 동작과 완료 검사를 설명하세요. 생성된 작업과 검사 파일을 검토하고 승인할 때만 실행 명령을 사용하세요. 관리 스킬을 쓰지 않는 대화에는 작업 기록을 주입하지 않습니다. 상태 출력에 로컬 식별자가 남으니 공개할 때는 제거하세요.
 

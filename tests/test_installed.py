@@ -36,7 +36,7 @@ class InstalledClients(unittest.TestCase):
 
     def exercise(self, host, market, home):
         env = isolated_env(home)
-        slug = "clawket@clawket-v4"
+        slug = "clawket@clawket"
 
         def execute(*args):
             result = subprocess.run(args, cwd=home, env=env, capture_output=True, timeout=120, text=True)
@@ -52,7 +52,7 @@ class InstalledClients(unittest.TestCase):
         source = market / "plugins/clawket"
         manifest = source / f".{host}-plugin/plugin.json"
         version = json.loads(manifest.read_text())["version"]
-        plugin = home / f".{host}/plugins/cache/clawket-v4/clawket" / version
+        plugin = home / f".{host}/plugins/cache/clawket/clawket" / version
         if host == "claude":
             execute(host, "plugin", "validate", source, "--strict")
         execute(host, "plugin", "marketplace", "add", market)
@@ -65,4 +65,4 @@ class InstalledClients(unittest.TestCase):
                 plugin, Path(__file__).resolve().parent, host)
         execute(host, "plugin", "uninstall" if host == "claude" else "remove", slug)
         self.assertFalse(versions())
-        execute(host, "plugin", "marketplace", "remove", "clawket-v4")
+        execute(host, "plugin", "marketplace", "remove", "clawket")

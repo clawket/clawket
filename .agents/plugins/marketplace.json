@@ -1,0 +1,20 @@
+{
+  "name": "clawket",
+  "interface": {
+    "displayName": "Clawket"
+  },
+  "plugins": [
+    {
+      "name": "clawket",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Create a local marketplace in a new directory, without changing either host."""
+"""Build a standalone marketplace for Claude Code and Codex."""
 import argparse
 import json
 from pathlib import Path
@@ -12,28 +12,30 @@ def package(destination):
     plugin = destination / "plugins/clawket"
     plugin.mkdir(parents=True)
     for name in ("clawket", "skills", "hooks", ".claude-plugin", ".codex-plugin"):
-        shutil.copytree(ROOT / name, plugin / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copytree(ROOT / name, plugin / name,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "marketplace.json"))
     for name in ("README.md", "README.ko.md", "PRIVACY.md"):
         shutil.copyfile(ROOT / name, plugin / name)
     claude = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
     codex = json.loads((plugin / ".codex-plugin/plugin.json").read_text())
-    if (codex["version"], codex["name"]) != (claude["version"], claude["name"]):
+    if claude["name"] != "clawket" or codex["name"] != "clawket" or codex["version"] != claude["version"]:
         raise ValueError("host manifests disagree")
-    for folder, fields, source in (
-        (".claude-plugin", {"owner": claude["author"], "metadata": {"description": claude["description"]}}, "./plugins/clawket"),
-        (".agents/plugins", {"interface": {"displayName": "Clawket v4"}},
-         {"source": "local", "path": "./plugins/clawket"}),
-    ):
-        entry = {"name": "clawket", "source": source}
-        if isinstance(source, str):
-            entry.update(description=claude["description"], version=claude["version"])
+    for folder in (".claude-plugin", ".agents/plugins"):
+        path = Path(folder) / "marketplace.json"
+        manifest = json.loads((ROOT / path).read_text())
+        entry, = manifest["plugins"]
+        if manifest["name"] != "clawket" or entry["name"] != "clawket":
+            raise ValueError("marketplace identity changed")
+        if folder == ".claude-plugin":
+            if entry["source"] != "./" or entry["version"] != claude["version"]:
+                raise ValueError("Claude marketplace disagrees with plugin")
+            entry["source"] = "./plugins/clawket"
         else:
-            entry.update(policy={"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-                         category="Productivity")
-        manifest = {"name": "clawket-v4", **fields, "plugins": [entry]}
-        out = destination / folder
-        out.mkdir(parents=True)
-        (out / "marketplace.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            if entry["source"] != {"source": "local", "path": "./"}:
+                raise ValueError("Codex marketplace must reference the checkout")
+            entry["source"]["path"] = "./plugins/clawket"
+        (destination / folder).mkdir(parents=True)
+        (destination / path).write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 if __name__ == "__main__":

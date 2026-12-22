@@ -1,0 +1,17 @@
+{
+  "name": "clawket",
+  "owner": {
+    "name": "Clawket"
+  },
+  "metadata": {
+    "description": "Keep one approved task within scope while passing verified progress between sessions."
+  },
+  "plugins": [
+    {
+      "name": "clawket",
+      "source": "./",
+      "description": "Keep one approved task within scope while passing verified progress between sessions.",
+      "version": "4.0.0"
+    }
+  ]
+}

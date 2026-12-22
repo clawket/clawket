@@ -104,10 +104,21 @@ def invoke(job, plan, argv, data, *, agent, workspace=None, nested=False):
                 raise ValueError("child output too large")
             return raw.decode()
         finally:
-            stop_group(proc)
+            try:
+                if folder and proc.poll() is None and (folder / "connected").exists():
+                    # An interrupted tool call leaves the bridge waiting for a reply.
+                    # Close its channel first so the host can reap it before teardown.
+                    folder.rename(folder.with_name("closed"))
+                    proc.wait(timeout=0.5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            finally:
+                stop_group(proc)
             if proc.stdin:
                 proc.stdin.close()
-            if not alive(-proc.pid):
+            # A terminated host can be reaped before its stdio bridge exits.
+            # Keep the reservation if the whole process group cannot be confirmed gone.
+            if group_exited(proc.pid):
                 with transaction(job.db):
                     job.current(stopping=True)
                     if nested:

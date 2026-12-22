@@ -1,4 +1,4 @@
-# Clawket v4 · local release candidate
+# Clawket v4
 
 [한국어](README.ko.md) · [Data boundaries](PRIVACY.md)
 
@@ -6,6 +6,9 @@ Run a sequence of scoped text changes with Claude Code or Codex from a normal
 terminal, including one inside cmux or Orca. One supervisor owns the project.
 Use a single session for related checks or start a fresh CLI at a verified boundary.
 No previous transcript, dashboard, background daemon or model API client is required.
+
+[Install or upgrade the plugin](#install-or-upgrade) to prepare a task in your host.
+The runner also works from a checkout or the unpacked release.
 
 ## Start locally
 
@@ -197,21 +200,37 @@ and plan again before resuming. Without a backup, or to preserve current
 files, finish any manual reconciliation and use `--keep` in both commands.
 Approving the keep preview closes the job and discards any recovery copy.
 
-## Local plugin
+## Install or upgrade
 
-In a source checkout run `python3 tools/package.py /absolute/new-market`.
-Use a new destination. The generated marketplace contains this runner and the
-manage skill. Terminal use above does not require installing over v3.
+For a new installation, run the two lines for your host.
 
 ```sh
-claude plugin marketplace add /absolute/new-market
-claude plugin install clawket@clawket-v4
-codex plugin marketplace add /absolute/new-market
-codex plugin add clawket@clawket-v4
+claude plugin marketplace add clawket/clawket
+claude plugin install clawket@clawket
+
+codex plugin marketplace add clawket/clawket
+codex plugin add clawket@clawket
 ```
 
-Choose the commands for your host. Keep v3 and v4 in separate host profiles.
-Keep the local marketplace in place. In a fresh session, use `clawket:manage`
+**Upgrading from v3 on Claude Code** replaces the task board and daemon plugin.
+Finish active work, close old sessions and back up the v3 database first.
+If the old CLI is installed, stop the daemon with `clawket daemon stop`.
+Run `claude plugin marketplace update clawket` then
+`claude plugin update clawket@clawket`. Start a fresh session.
+v4 keeps its own [database](PRIVACY.md) and does not import or run v3 tasks.
+To restore the previous plugin, install the [v3.3.0 checkout](https://github.com/clawket/clawket/tree/v3.3.0)
+as a local marketplace in a separate profile. Never run both on the same project.
+
+For a pinned, minimal installation download the marketplace ZIP, `provenance.json`
+and `SHA256SUMS` from [Releases](https://github.com/clawket/clawket/releases).
+Verify with `shasum -a 256 -c SHA256SUMS` before extracting. In the commands
+above replace `clawket/clawket` with the absolute path to the extracted
+marketplace. Keep it in place. The standalone runner is in `plugins/clawket`.
+Source builds use `python3 tools/package.py /absolute/new-market`.
+If you tested an earlier `clawket-v4` marketplace, remove that preview plugin
+first to avoid loading the skill twice.
+
+In a fresh session, use `clawket:manage`
 to describe the change, allowed files and acceptance checks. Review the task
 and trusted scripts before approving. Unmanaged chats receive no work history.
 Remove local process, job and workspace IDs before sharing status output.
