@@ -7,6 +7,22 @@ All runners for the same project must share one database. The v3 database
 is never imported or modified. The [v3 policy](https://github.com/clawket/clawket/blob/v3.3.0/PRIVACY.md)
 applies to the prior release.
 
+Since v4.1, an approved task can include a `history` object. Its display
+title, short goal and optional milestone labels are stored as plain text
+when the job is reserved. The manage skill proposes these fields for new
+tasks. Inspect them before approval. Omit the object to keep only operational
+records. The runner never copies execution instructions into this table.
+The display fields do not enter child prompts, ordinary status output or tool
+replies. A history query returns them to its caller. If you ask a host agent
+to look them up, the selected results can enter that host's context.
+
+History remains on disk across task completion, cancellation and plugin
+upgrades. There is no automatic expiry. Hosts and accounts using the same
+local data directory share the database. Project selection filters results
+and does not isolate accounts. `history --all` can include private project
+paths and data from different accounts. Keep the database, exports and any
+backups private. Earlier jobs have no display text to reconstruct.
+
 Clawket stores the project paths, task and input fingerprints, process identifiers,
 progress, requested model, execution mode, event timestamps, tool names and
 result sizes, verification fingerprints and reported token counts. It does not store

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,30 @@ from tools.package import package
 
 
 class Distribution(unittest.TestCase):
+    def test_packaged_task_examples_plan_successfully(self):
+        scratch = Path(".local/tmp").resolve()
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            base = Path(tmp)
+            project = base / "project"
+            project.mkdir()
+            package(base / "market")
+            plugin = base / "market/plugins/clawket"
+            for name in ("README.md", "README.ko.md"):
+                examples = re.findall(r"```json\n(.*?)\n```", (plugin / name).read_text(), re.S)
+                simple, ordered = (json.loads(block) for block in examples[:2])
+                for task in (simple, simple | ordered):
+                    task["root"] = str(project)
+                    for i, step in enumerate(task["steps"]):
+                        check = base / f"check{i}.py"
+                        check.write_text("print('PASS')")
+                        step["check"] = str(check)
+                    path = base / "task.json"
+                    path.write_text(json.dumps(task))
+                    result = subprocess.check_output(
+                        [sys.executable, "-B", "-m", "clawket", "plan", path], cwd=plugin)
+                    self.assertEqual(json.loads(result)["task"]["history"], task["history"])
+
     def test_isolated_install(self):
         tmp = Path(".local/tmp")
         tmp.mkdir(exist_ok=True, parents=True)

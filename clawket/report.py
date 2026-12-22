@@ -4,15 +4,23 @@ from datetime import datetime
 from .recovery import publication_status
 
 
+def job_events(db, job_id):
+    return [dict(e, detail=json.loads(e["detail"])) for e in db.execute(
+        "SELECT * FROM events WHERE job=? ORDER BY rowid", (job_id,))]
+
+
 def usage(db, row, *, brief=False, sessions=False):
-    events = [dict(e, detail=json.loads(e["detail"])) for e in db.execute(
-        "SELECT * FROM events WHERE job=? ORDER BY rowid", (row["id"],))]
-    attempts = {}
-    info = {}
-    screened = rejected = compared = improved = 0
+    info = summarize(row, job_events(db, row["id"]), brief=brief, sessions=sessions)
     publication = publication_status(db, row, brief or sessions)
     if publication:
         info["publication"] = publication
+    return info
+
+
+def summarize(row, events, *, brief=False, sessions=False):
+    attempts = {}
+    info = {}
+    screened = rejected = compared = improved = 0
     for event in events:
         action, generation = event["action"], event["generation"]
         data = event["detail"] if isinstance(event["detail"], dict) else {}

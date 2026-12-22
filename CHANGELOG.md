@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1.0
+
+- Browse earlier managed jobs by project with `history`. Select a job for applied milestones and session usage, or page through older jobs.
+- Approve an optional local title, short goal and milestone labels when planning. Summaries distinguish verified progress, pending review, interruptions and completed work.
+- Continue using the v4.0 database without backfilling text. Read the [history guide](README.md#look-up-earlier-work) and [storage policy](PRIVACY.md).
+
 ## 4.0.0
 
 - Run scoped changes with Claude Code or Codex. One supervisor checks permissions and verifies each step before a fresh session can take over.

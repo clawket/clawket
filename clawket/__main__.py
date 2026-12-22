@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .bridge import plugin_version
+from .history import history
 from .plan import digest, load
 from .recovery import resolve
 from .report import usage
@@ -23,6 +24,13 @@ def main():
     parser = argparse.ArgumentParser(prog="python3 -m clawket")
     parser.add_argument("--version", action="version", version="Clawket " + plugin_version())
     commands = parser.add_subparsers(dest="mode", required=True)
+    listing = commands.add_parser("history", help="show local managed jobs, newest first")
+    listing.add_argument("root", type=Path, nargs="?", help="project directory, defaults to the current directory")
+    listing.add_argument("--all", action="store_true", help="include every project sharing this database")
+    listing.add_argument("--limit", type=int, default=10, help="number of jobs to list (1 to 100)")
+    select = listing.add_mutually_exclusive_group()
+    select.add_argument("--before", metavar="JOB_ID", help="continue with older jobs in the same selection")
+    select.add_argument("--job", metavar="JOB_ID", help="show one job with milestones and per-session usage")
     for mode in ("plan", "run", "resume", "review"):
         command = commands.add_parser(mode)
         command.add_argument("task", type=Path)
@@ -48,6 +56,13 @@ def main():
             choice.add_argument("--keep", action="store_true", help="keep the current tree and close this job")
             command.add_argument("--approve", help="omit to preview the resolution")
     args = parser.parse_args()
+    if args.mode == "history":
+        if args.all and args.root is not None:
+            listing.error("choose a project or --all")
+        root = None if args.all else (args.root or Path.cwd()).resolve()
+        print(json.dumps(history(root, limit=args.limit, before=args.before, job=args.job),
+                         ensure_ascii=False, indent=2))
+        return
     if hasattr(args, "task"):
         plan = load(args.task)
         if args.mode == "plan":

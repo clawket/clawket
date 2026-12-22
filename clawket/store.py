@@ -11,25 +11,32 @@ from secrets import token_hex
 from .scope import canonical, discard_staging, overlaps
 
 
-def data_dir(*projects):
+def data_dir(*projects, create=True):
     base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     folder = base / "clawket-v4"
     if (not folder.is_absolute() or folder.resolve() != folder
             or any(overlaps(folder, root) for root in projects)):
         raise ValueError("use private local storage outside the project")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif not folder.exists():
+        return folder
     info = folder.stat()
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise ValueError("unsafe data directory permissions")
     return folder
 
 
-def connect(*projects):
-    folder = data_dir(*projects)
+def database_path(*projects, create=True):
+    folder = data_dir(*projects, create=create)
     path = folder / "state.sqlite"
     if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
         raise ValueError("unsafe database path")
-    db = sqlite3.connect(path, isolation_level=None)
+    return path
+
+
+def connect(*projects):
+    db = sqlite3.connect(database_path(*projects), isolation_level=None)
     db.row_factory = sqlite3.Row
     db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs (
@@ -47,6 +54,10 @@ def connect(*projects):
         CREATE TABLE IF NOT EXISTS events (
             job TEXT NOT NULL, generation INTEGER NOT NULL, step INTEGER NOT NULL,
             action TEXT NOT NULL, detail TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE INDEX IF NOT EXISTS events_by_job ON events(job);
+        CREATE TABLE IF NOT EXISTS history_notes (
+            job TEXT PRIMARY KEY REFERENCES jobs(id), title TEXT NOT NULL,
+            goal TEXT NOT NULL, milestones TEXT NOT NULL);
     """)
     cleanup_backups(db)
     return db
@@ -93,10 +104,12 @@ def transaction(db):
         raise
 
 
+PROJECT_MATCH = "(root=:root OR id IN (SELECT job FROM linked_roots WHERE root=:root))"
+
+
 def latest(db, root):
-    return db.execute("""SELECT * FROM jobs WHERE root=? OR id IN
-                         (SELECT job FROM linked_roots WHERE root=?)
-                         ORDER BY rowid DESC LIMIT 1""", (str(root), str(root))).fetchone()
+    return db.execute(f"SELECT * FROM jobs WHERE {PROJECT_MATCH} ORDER BY rowid DESC LIMIT 1",
+                      {"root": str(root)}).fetchone()
 
 
 def alive(pid):
@@ -177,6 +190,11 @@ def claim(db, plan, mode):
                        (job.id, root, plan.policy, plan.approval, plan.task["host"], os.getpid(), plan.task["max_restarts"]))
             db.executemany("INSERT INTO linked_roots VALUES (?,?)",
                            ((job.id, str(base)) for base in plan.roots.values()))
+            if "history" in plan.task:
+                note = plan.task["history"]
+                db.execute("INSERT INTO history_notes(job,title,goal,milestones) VALUES (?,?,?,?)",
+                           (job.id, note["title"], note["goal"],
+                            json.dumps(note.get("milestones", []), ensure_ascii=False)))
         else:
             required = "review" if mode == "review" else "paused"
             if not old or old["state"] != required or old["policy"] != plan.policy:

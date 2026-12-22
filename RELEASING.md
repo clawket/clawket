@@ -30,6 +30,7 @@ version tag on that exact commit. Never move existing tags.
 
 Create a draft GitHub release from the verified tag with all three files.
 Compare the uploaded digests before publishing. Confirm the public tag,
-commit, downloads and checksums afterwards. Keep v3.3.0 available for
-[rollback](README.md#install-or-upgrade). A rollback uses a pinned local
-marketplace in another profile and never reuses the other version's database.
+commit, downloads and checksums afterwards. Keep the previous release and
+v3.3.0 available for [rollback](README.md#install-or-upgrade). Verify v4
+upgrades against isolated data from the previous v4 version. Complete
+tasks with newer fields before rolling back. Always keep v3 data separate.
