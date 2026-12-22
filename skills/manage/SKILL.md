@@ -24,7 +24,9 @@ input. Explain any suggested split and the cost of starting a new session.
 Show the human these terminal commands with the actual plugin root and task
 path quoted. Leave DIGEST for them to fill in after reviewing the plan.
 For a new cmux workspace, append `--terminal cmux` to run or resume. A returned
-job ID confirms acceptance. Use status to check the outcome. For other
+job ID confirms acceptance. Use `status PROJECT --brief` to check the outcome,
+and `status PROJECT --sessions` for token comparisons. Avoid replaying the full
+event log at session start. For other
 terminals, including Orca, use the foreground command.
 
 ```sh

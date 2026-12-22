@@ -30,7 +30,14 @@ if data["goal"] == "repeat":
     changes["target"] = data["files"]["target"]
 print(json.dumps({"type":"item.completed", "item":{"type":"agent_message",
                   "text":json.dumps({"changes":changes})}}))
-print(json.dumps({"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":4}}))
+counts = {"input_tokens":100,"output_tokens":4}
+if data["goal"] in ("cache", "host_error"):
+    counts["cached_input_tokens"] = 95
+if data["goal"] == "unreported" and step:
+    counts = {}
+print(json.dumps({"type":"turn.completed","usage":counts}))
+if data["goal"] == "host_error":
+    sys.exit(2)
 '''
 
 
@@ -87,6 +94,41 @@ class ManagedRun(unittest.TestCase):
         self.assertEqual(self.cli(*self.args("review")), "done")
         self.cli(*self.args("resume"), ok=False)
 
+    def test_reports_count_real_dispatches_not_manual_review(self):
+        self.save(goal="cache", model="test-model")
+        self.assertEqual(self.cli(*self.args()), "review")
+        self.assertEqual(self.cli(*self.args("review")), "done")
+        small = json.loads(self.cli("status", self.root, "--brief"))
+        detailed = json.loads(self.cli("status", self.root, "--sessions"))
+        sessions = detailed.pop("sessions")
+        self.assertEqual(small, detailed)
+        self.assertNotIn("events", small)
+        self.assertNotIn(str(self.root), json.dumps(small))
+        self.assertEqual((small["dispatches"], small["total_steps"], small["uncached_input"]), (2, 2, 10))
+        self.assertEqual(small["model"], "test-model")
+        self.assertEqual(small["reported_usage"], {"input": 200, "cached": 190, "output": 8})
+        self.assertEqual([s["step"] for s in sessions], [1, 2])
+        self.assertEqual([s["result"] for s in sessions], ["checkpoint", "review"])
+        self.assertEqual([s["uncached_input"] for s in sessions], [5, 5])
+        self.assertTrue(all(s["elapsed_seconds"] >= 0 for s in sessions))
+
+    def test_partial_counts_never_infer_missing_cache_or_charges(self):
+        self.save(goal="unreported")
+        self.cli(*self.args())
+        row = self.status()
+        self.assertEqual(row["reported_usage"], {"input": 100, "output": 4})
+        self.assertNotIn("uncached_input", row)
+        self.assertEqual(row["missing_reports"], {"input": 1, "cached": 2, "output": 1})
+
+    def test_nonzero_host_exit_preserves_usage_without_publication(self):
+        self.save(goal="host_error")
+        self.cli(*self.args(), ok=False)
+        row = json.loads(self.cli("status", self.root, "--sessions"))
+        self.assertEqual((row["state"], row["stopped_at"]), ("paused", "host_or_tool"))
+        self.assertEqual(row["reported_usage"], {"input": 100, "cached": 95, "output": 4})
+        self.assertEqual(row["sessions"][0]["result"], "paused")
+        self.assertEqual(self.target.read_text(), "value")
+
     @unittest.skipUnless(os.environ.get("CLAWKET_TEST_CMUX") == "1", "opt-in disposable cmux workspace")
     def test_real_cmux_resumes_once(self):
         self.save(max_restarts=0)
@@ -139,6 +181,7 @@ class ManagedRun(unittest.TestCase):
         review.write_text('import sys,json\nif json.load(sys.stdin)["ref"]=="original": print("PASS")')
         self.save(max_restarts=0, review=str(review))
         self.assertEqual(self.cli(*self.args()), "paused")
+        self.assertEqual(self.status()["stopped_at"], "restart_limit")
         self.assertEqual(self.target.read_text(), "value0")
         self.assertEqual(self.cli(*self.args("resume")), "done")
 

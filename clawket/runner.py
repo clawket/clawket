@@ -135,11 +135,13 @@ def run(db, plan, mode, *, on_claim=None):
     task = plan.task
     total = len(task["steps"])
     job = claim(db, plan, mode)
+    phase = "reservation"
     try:
         if on_claim:
             on_claim(job)
         index = job.current()["step"]
         if index:
+            phase = "recheck"
             verify(job, plan, plan.files, index, review=index == total)
         if index == total:
             plan.confirm()
@@ -148,11 +150,13 @@ def run(db, plan, mode, *, on_claim=None):
             job.event(state, {"manual": mode == "review"}, state=state, owner=None)
             return state
         while index < total:
+            phase = "host_or_tool"
             print(f"{job.id} · {task['host']} · step {index+1}/{total} · session {job.generation}",
                   file=sys.stderr, flush=True)
             ws = Workspace(plan, job, index) if task.get("mode") == "tools" else None
             answer = invoke(job, plan, None, prompt(plan, index), agent=True, workspace=ws)
             job.event("usage", hosts.reported_usage(task["host"], answer))
+            phase = "response"
             message, _ = hosts.parse(task["host"], answer, tools=bool(ws))
             if ws:
                 if message.strip() != "READY" or not ws.checked or not ws.edits:
@@ -163,7 +167,9 @@ def run(db, plan, mode, *, on_claim=None):
             candidate = plan.files | edits
             remaining = job.current()["remaining"]
             final = index + 1 == total
+            phase = "verification"
             verify(job, plan, candidate, index + 1, review=final, only_review=bool(ws))
+            phase = "publication"
             job.event("publishing", {"inputs": digest(candidate)}, state="publishing")
             with transaction(db):
                 job.current()
@@ -174,18 +180,23 @@ def run(db, plan, mode, *, on_claim=None):
                 index += 1
                 state = ("done" if "review" in task else "review") if final else (
                     "checkpoint" if remaining else "paused")
-                job.record(state, {"version": plan.approval}, state=state, step=index,
+                detail = {"version": plan.approval}
+                if state == "paused":
+                    detail["phase"] = "restart_limit"
+                job.record(state, detail, state=state, step=index,
                            version=plan.approval, owner=os.getpid() if state == "checkpoint" else None)
             if state != "checkpoint":
                 return state
+            phase = "handoff"
             plan.confirm()
             job.rotate(plan.approval)
 
-    except BaseException:
+    except BaseException as exc:
         with transaction(db):
             row = job.current(stopping=True)
             if not row["child"] and not job.db.execute(
                     "SELECT 1 FROM checks_in_flight WHERE job=?", (job.id,)).fetchone():
                 state = "cancelled" if row["stop"] else "paused"
-                job.record(state, state=state, owner=None)
+                reason = "interrupt" if isinstance(exc, KeyboardInterrupt) else phase
+                job.record(state, {"phase": "cancel" if row["stop"] else reason}, state=state, owner=None)
         raise

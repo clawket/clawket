@@ -44,12 +44,16 @@ if json.load(sys.stdin)["greeting.txt"] == "Hello\n":
 ```sh
 python3 -m clawket plan /absolute/task.json
 python3 -m clawket run /absolute/task.json --approve DIGEST
-python3 -m clawket status /absolute/project
+python3 -m clawket status /absolute/project --brief
 ```
 
 계획을 확인하고 출력된 approval 값을 DIGEST 자리에 사용하세요. 각 단계는 실제 변경이 있고 이전 검사까지 모두 통과해야 파일에 반영됩니다. 세 단계를 자동으로 이어가려면 `max_restarts`를 2로 설정합니다. 기본값은 0이며 재개해도 이미 쓴 횟수는 복원되지 않습니다.
 
 함께 검증할 수 있는 작은 변경은 한 단계로 묶으세요. 새 세션을 여는 비용이 더 클 수 있고 제공자 캐시가 초기화된다는 보장도 없습니다. status의 `reported_usage.input`은 캐시 입력을 포함합니다. `cached`를 다시 더하지 마세요. 중단된 호출이나 호스트가 수치를 제공하지 않은 호출은 집계가 불완전할 수 있습니다.
+
+- `status /absolute/project --brief`로 현재 단계, 중단 지점과 합계를 봅니다. `--sessions`를 쓰면 세션별 시작 시각(UTC), 경과 초, 도구 호출, 사용량과 결과도 표시합니다. 두 옵션을 모두 생략하면 전체 이벤트를 봅니다.
+- 실패한 시도의 사용량도 보고된 만큼 합산합니다. 수동 리뷰는 모델 호출 수에서 제외합니다. `missing_reports`는 진행 중인 시도를 포함해 항목별 누락 횟수를 셉니다. 모든 시도에 입력과 캐시 수치가 있을 때만 전체 `uncached_input`을 표시합니다.
+- `model`은 요청한 모델이며 호스트 기본값을 쓰면 null입니다. 토큰 수로 남은 구독 한도를 계산하지 않습니다.
 
 ### cmux에서 실행하기
 

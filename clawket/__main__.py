@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .plan import digest, load
+from .report import usage
 from .runner import run
 from .store import connect, control, latest
 
@@ -32,6 +33,10 @@ def main():
         command.add_argument("root", type=Path)
         if mode != "status":
             command.add_argument("job_id")
+        else:
+            view = command.add_mutually_exclusive_group()
+            view.add_argument("--brief", action="store_true", help="omit the event log and paths")
+            view.add_argument("--sessions", action="store_true", help="show usage per model dispatch")
         if mode == "recover":
             command.add_argument("--confirm-stopped", action="store_true")
     args = parser.parse_args()
@@ -55,16 +60,12 @@ def main():
     root = args.root.resolve(strict=True)
     with closing(connect(root)) as db:
         if args.mode == "status":
+            db.execute("BEGIN")
             row = latest(db, root)
             if not row:
                 print("no managed task")
                 return
-            events = [dict(e, detail=json.loads(e["detail"])) for e in db.execute(
-                "SELECT * FROM events WHERE job=? ORDER BY rowid", (row["id"],))]
-            counts = [e["detail"] for e in events if e["action"] == "usage"]
-            totals = {name: sum(u[name] for u in counts if name in u)
-                      for name in ("input", "cached", "output") if any(name in u for u in counts)}
-            print(json.dumps(dict(row, reported_usage=totals, events=events), indent=2))
+            print(json.dumps(usage(db, row, brief=args.brief, sessions=args.sessions), indent=2))
         else:
             print(control(db, root, args.mode, args.job_id, confirmed=getattr(args, "confirm_stopped", False)))
 

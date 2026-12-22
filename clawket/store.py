@@ -144,7 +144,10 @@ def claim(db, plan, mode):
             step = old["step"] if old["version"] == plan.approval else 0
             db.execute("""UPDATE jobs SET generation=?,owner=?,step=?,version=?,state='reserved'
                           WHERE id=?""", (job.generation, os.getpid(), step, plan.approval, job.id))
-        job.record("reserved", {"mode": mode, "version": plan.approval})
+        job.record("reserved", {"mode": mode, "version": plan.approval,
+                                "model": plan.task.get("model"),
+                                "execution": plan.task.get("mode", "proposal"),
+                                "total_steps": len(plan.task["steps"])})
         return job
 
 

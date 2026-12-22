@@ -8,7 +8,8 @@ is never imported or modified. The [v3 policy](https://github.com/clawket/clawke
 applies to the prior release.
 
 Clawket stores the project paths, task and input fingerprints, process identifiers,
-progress, verification fingerprints and reported token counts. It does not store
+progress, requested model, execution mode, event timestamps, tool names and
+result sizes, verification fingerprints and reported token counts. It does not store
 raw conversations, file contents, screenshots or verifier output in SQLite.
 Your task and check files remain on disk. The runner uses temporary files for
 child output. Treat the local machine and trusted check scripts as privileged.

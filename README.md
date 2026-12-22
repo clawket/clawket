@@ -64,7 +64,7 @@ work from either root. Publication remains atomic per file.
 ```sh
 python3 -m clawket plan /absolute/task.json
 python3 -m clawket run /absolute/task.json --approve DIGEST
-python3 -m clawket status /absolute/project
+python3 -m clawket status /absolute/project --brief
 ```
 
 Read the plan and use its approval digest. A new file version requires a new
@@ -99,8 +99,15 @@ For a normal terminal or Orca, run the command directly without this option.
 - After a crash, verify that no old child is running and inspect files before
   `python3 -m clawket recover /absolute/project JOB_ID --confirm-stopped`.
   Recovery cannot launch a process. Resume separately.
-- Status shows reported input (including cache), cached input and output.
-  Failed or incomplete CLI responses may provide no counts.
+- Use `status /absolute/project --brief` for progress and totals. Add
+  `--sessions` instead for each model dispatch, UTC start, duration in seconds,
+  tool counts and outcome. With neither flag, status includes all events.
+  Manual review does not count as a model call. The model field is the
+  requested model or null for the host default.
+- Reported input already includes cache. Failed calls with usage count too.
+  `missing_reports` counts absent fields, including attempts still running.
+  `uncached_input` appears only when every dispatch reports input and cache.
+  These are host counters, not a measure of remaining subscription quota.
 
 ## Local plugin
 
