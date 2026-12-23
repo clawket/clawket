@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.0
+
+- Approve a bounded scope once with `delegate`, then let an agent start and resume tasks inside it. Paths, checks, hosts, runs and expiry are enforced on every start. See [advance approval](README.md#approve-bounded-work-in-advance).
+
 ## 4.1.0
 
 - Browse earlier managed jobs by project with `history`. Select a job for applied milestones and session usage, or page through older jobs.

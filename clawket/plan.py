@@ -2,7 +2,7 @@
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .scope import MAX_TOTAL, canonical, overlaps, resolve_target, snapshot, text_size
@@ -48,6 +48,8 @@ class Plan:
     scripts: dict
     files: dict
     roots: dict
+    # Set only by a delegation: checks the finished draft must pass besides its steps.
+    agreed: dict = field(default_factory=dict)
 
     @property
     def projects(self):
