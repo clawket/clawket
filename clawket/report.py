@@ -25,7 +25,7 @@ def summarize(row, events, *, brief=False, sessions=False):
         action, generation = event["action"], event["generation"]
         data = event["detail"] if isinstance(event["detail"], dict) else {}
         if action == "reserved" and "mode" in data:
-            info.update({k: data[k] for k in ("model", "execution", "total_steps") if k in data})
+            info.update({k: data[k] for k in ("model", "execution", "total_steps", "delegated") if k in data})
             info.pop("cmux", None)
             info.pop("stopped_at", None)
         if action == "cmux":

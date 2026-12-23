@@ -148,6 +148,55 @@ Alternatively supply an independent trusted `review` Python file in the
 original task, with the same input and PASS protocol. This automated check
 does not replace any required human or repository review.
 
+## Approve bounded work in advance
+
+When an agent prepares the tasks for work you already agreed on, approve one
+delegation instead of every plan. The agent can then start and resume tasks
+that stay inside it.
+
+```json
+{
+  "root": "/absolute/project",
+  "goal": "Add the greeting screen",
+  "hosts": ["claude"],
+  "write": ["src/greeting/"],
+  "read": ["src/shared/"],
+  "required": ["src/greeting/view.tsx"],
+  "checks": ["/absolute/check.py"],
+  "review": "/absolute/review.py",
+  "max_runs": 3,
+  "max_restarts": 2,
+  "expires_hours": 24
+}
+```
+
+```sh
+python3 -m clawket delegate /absolute/grant.json
+python3 -m clawket delegate /absolute/grant.json --approve DIGEST
+python3 -m clawket run /absolute/task.json --delegated ID
+python3 -m clawket revoke /absolute/project ID
+```
+
+The first command previews the terms. A trailing slash covers a folder, other
+entries name one file. Write paths are readable too. Every start is checked
+against the stored terms. A task outside them, a changed check, an expired
+delegation or one without runs left is refused before a model starts. Each
+start or resume spends one run. Expiry and revocation prevent new starts. Use
+`cancel` to stop a running job. The same approval cannot be registered twice.
+
+Every delegated task must include each file named in `required`. The finished
+draft must pass all agreed `checks`, even those its steps do not name, and the
+agreed `review` script, so it finishes without manual
+review. Checks only see the files a task lists. Put each file they depend on
+in `required`. List scripts used for step evidence in a separate `"evidence"` array. Add
+`"allow": ["backup", "history", "image"]` only for the
+options you accept, and `"models"` to permit named models. Recovery,
+`resolve` and manual `review` always need the person.
+
+You no longer see each plan before it runs. Clawket checks scope, not intent,
+and cannot tell who typed an approval in a terminal. Only delegate to an agent
+that you trust to register the terms you agreed to.
+
 ## Run in a new cmux workspace
 
 ```sh
@@ -239,8 +288,9 @@ Approving the keep preview closes the job and discards any recovery copy.
 
 **Upgrading from v4.0** keeps the existing database. Earlier jobs remain
 queryable with null titles and goals. Finish active work before switching
-versions. v4.0 cannot parse a task with a `history` block. Keep v4.1 available
-to resume or review those tasks.
+versions. v4.0 cannot parse a task with a `history` block. Keep v4.1 or later
+available to resume or review those tasks. Earlier versions ignore
+delegations, which need v4.2.
 
 For a new installation, run the two lines for your host.
 

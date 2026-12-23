@@ -55,7 +55,7 @@ def identity(workspace, surface):
     return {"workspace_id": str(UUID(str(workspace))), "surface_id": str(UUID(str(surface)))}
 
 
-def launch(plan, mode):
+def launch(plan, mode, delegated=None):
     host = plan.task["host"]
     settings = profile(host)
     binary = shutil.which(host)
@@ -81,7 +81,7 @@ def launch(plan, mode):
             raise ValueError("cmux workspace or surface mismatch")
         plan.confirm()
         write_json(folder / "permit", dict(expected, task=str(plan.path), approval=plan.approval,
-                   mode=mode, profile=settings, binary=binary, tmpdir=os.getenv("TMPDIR")))
+                   mode=mode, delegated=delegated, profile=settings, binary=binary, tmpdir=os.getenv("TMPDIR")))
         receipt = receive(folder / "accepted")
         if any(receipt.get(k) != v for k, v in expected.items()) or not receipt.get("job_id"):
             raise ValueError("uncertain cmux delivery. Inspect status before retrying")
@@ -122,7 +122,8 @@ def serve(folder):
             accepted = True
 
         with closing(connect(*plan.projects)) as db:
-            print(run(db, plan, permit["mode"], on_claim=confirm), flush=True)
+            print(run(db, plan, permit["mode"], on_claim=confirm,
+                      delegated=permit.get("delegated")), flush=True)
     finally:
         if not accepted and folder.is_dir():
             write_json(folder / "accepted", {"error": True})

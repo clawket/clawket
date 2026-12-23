@@ -30,6 +30,10 @@ raw conversations, file contents, screenshots or verifier output in SQLite.
 Your task and check files remain on disk. The runner uses temporary files for
 child output. Treat the local machine and trusted check scripts as privileged.
 
+Registering a delegation stores its terms as plain text: project paths,
+the goal, allowed path entries, check paths with fingerprints, limits and
+expiry. They remain after expiry or revocation and never enter child prompts.
+
 During publication the database also holds relative file names, before and
 after fingerprints, temporary file names and filesystem identities. An
 interrupted publication keeps this record until it is resolved. By default
