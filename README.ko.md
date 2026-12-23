@@ -113,6 +113,39 @@ python3 -m clawket history --all
 
 결과 요약은 실제로 반영한 단계와 검토 상태를 기준으로 표시합니다. 파일 교체가 중단된 경우에는 `status`로 상태를 확인하세요. 이력 조회에는 모델 호출이 필요하지 않습니다. 새 세션에 이력을 자동으로 주입하지 않습니다. `--all`은 같은 로컬 데이터베이스를 쓰는 모든 계정의 프로젝트를 포함합니다.
 
+### 범위를 미리 승인하기
+
+이미 합의한 일을 에이전트가 여러 작업으로 준비할 때는 계획마다 승인하는 대신 위임 범위를 한 번 승인할 수 있습니다. 에이전트는 그 범위 안의 작업만 시작하고 재개합니다.
+
+```json
+{
+  "root": "/absolute/project",
+  "goal": "Add the greeting screen",
+  "hosts": ["claude"],
+  "write": ["src/greeting/"],
+  "read": ["src/shared/"],
+  "required": ["src/greeting/view.tsx"],
+  "checks": ["/absolute/check.py"],
+  "review": "/absolute/review.py",
+  "max_runs": 3,
+  "max_restarts": 2,
+  "expires_hours": 24
+}
+```
+
+```sh
+python3 -m clawket delegate /absolute/grant.json
+python3 -m clawket delegate /absolute/grant.json --approve DIGEST
+python3 -m clawket run /absolute/task.json --delegated ID
+python3 -m clawket revoke /absolute/project ID
+```
+
+첫 명령은 조건만 보여 줍니다. `/`로 끝나는 항목은 폴더 전체, 나머지는 파일 하나입니다. 쓰기 경로는 읽을 수도 있습니다. 실행기는 시작할 때마다 저장한 조건과 대조합니다. 범위를 벗어난 작업, 내용이 바뀐 검사, 만료됐거나 횟수를 다 쓴 위임은 모델을 실행하기 전에 거절합니다. 시작과 재개는 각각 한 번으로 셉니다. 만료와 철회는 새 시작을 막습니다. 실행 중인 작업은 `cancel`로 멈춥니다. 같은 승인을 두 번 등록할 수 없습니다.
+
+위임한 작업은 `required`의 파일을 모두 포함해야 합니다. 마지막 단계에서는 작업에 적지 않은 것까지 합의한 `checks`를 모두 실행하고 `review` 스크립트도 통과해야 합니다. 그래서 수동 검토 없이 완료됩니다. 검사는 작업에 적힌 파일만 받으므로 검사에 필요한 파일은 모두 `required`에 적으세요. 단계의 `evidence`에 쓸 스크립트는 별도 `"evidence"` 배열에 적습니다. `"allow": ["backup", "history", "image"]`에는 허용할 선택 기능만, `"models"`에는 허용할 모델만 적으세요. 복구와 `resolve`, 수동 `review`는 항상 사람이 합니다.
+
+실행 직전에 계획을 확인하는 단계는 없어집니다. Clawket은 범위를 검사할 뿐 의도를 판단하지 않으며 터미널에서 누가 승인했는지 구분하지 못합니다. 합의한 조건 그대로 등록할 것으로 믿는 에이전트에만 맡기세요.
+
 ### cmux에서 실행하기
 
 `run`이나 `resume`에 `--terminal cmux`를 붙이면 포커스를 옮기지 않고 새 워크스페이스 하나를 엽니다. 모든 후속 세션은 그 안에서 순서대로 실행합니다.
@@ -146,7 +179,7 @@ python3 -m clawket resolve /absolute/project JOB_ID --restore --approve DIGEST
 
 ## 설치와 제한
 
-**v4.0에서 업데이트하면** 이전 작업의 실행 기록은 유지되며 저장하지 않았던 제목과 목표는 비어 있습니다. 버전을 바꾸기 전에 진행 중인 작업을 마무리하세요. `history`가 있는 작업을 재개하거나 검토하려면 v4.1 이상이 필요합니다.
+**v4.0에서 업데이트하면** 이전 작업의 실행 기록은 유지되며 저장하지 않았던 제목과 목표는 비어 있습니다. 버전을 바꾸기 전에 진행 중인 작업을 마무리하세요. `history`가 있는 작업을 재개하거나 검토하려면 v4.1 이상이 필요합니다. 위임은 v4.2부터 사용할 수 있으며 이전 버전은 저장된 위임을 무시합니다.
 
 새로 설치할 때는 사용할 호스트에 해당하는 두 줄만 실행하세요. 실행기만 사용하는 경우 플러그인을 설치할 필요가 없습니다.
 

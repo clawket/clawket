@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from . import hosts
+from .delegation import authorize
 from .feedback import CheckFailure, RepeatedFailure, diagnostic, evidence
 from .plan import digest, handoff_note, prompt, proposal
 from .recovery import prepare, retire
@@ -130,11 +131,13 @@ def invoke(job, plan, argv, data, *, agent, workspace=None, nested=False):
 def verify(job, plan, files, count, *, nested=False, recheck=False, review=False):
     task = plan.task
     checks = [task["review"]] if review else [s["check"] for s in task["steps"][:count]]
+    if not review and count == len(task["steps"]):
+        checks += plan.agreed
     data = json.dumps(files, ensure_ascii=False)
     inputs = digest(files)
     trial = not recheck and not review
     for name in dict.fromkeys(checks):
-        source = plan.scripts[name]
+        source = plan.scripts.get(name) or plan.agreed[name]
         result = invoke(job, plan, [sys.executable, "-I", "-B", "-c", source], data, agent=False, nested=nested)
         proof = {"check": digest(source), "inputs": inputs, "stage": count,
                  "kind": "review" if review else "recheck" if recheck else "check"}
@@ -162,10 +165,11 @@ def verify(job, plan, files, count, *, nested=False, recheck=False, review=False
     return True
 
 
-def run(db, plan, mode, *, on_claim=None):
+def run(db, plan, mode, *, on_claim=None, delegated=None):
     task = plan.task
     total = len(task["steps"])
-    job = claim(db, plan, mode)
+    job = claim(db, plan, mode, authorize=(
+        lambda: authorize(db, plan, delegated)) if delegated else None)
     phase = "reservation"
     try:
         if on_claim:

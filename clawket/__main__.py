@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .bridge import plugin_version
+from .delegation import authorize, load_grant, projects, register, revoke
 from .history import history
 from .plan import digest, load
 from .recovery import resolve
@@ -34,11 +35,20 @@ def main():
     for mode in ("plan", "run", "resume", "review"):
         command = commands.add_parser(mode)
         command.add_argument("task", type=Path)
-        if mode != "plan":
+        if mode == "review":
             command.add_argument("--approve", required=True, help="digest shown by plan")
         if mode in ("run", "resume"):
+            consent = command.add_mutually_exclusive_group(required=True)
+            consent.add_argument("--approve", help="digest shown by plan")
+            consent.add_argument("--delegated", metavar="ID", help="start within a registered delegation")
             command.add_argument("--terminal", choices=("cmux",),
                                  help="start in a new unfocused cmux workspace")
+    command = commands.add_parser("delegate", help="approve bounded tasks in advance")
+    command.add_argument("grant", type=Path)
+    command.add_argument("--approve", help="omit to preview the delegation")
+    command = commands.add_parser("revoke", help="stop further starts under a delegation")
+    command.add_argument("root", type=Path)
+    command.add_argument("delegation")
     for mode in ("status", "cancel", "recover", "resolve"):
         command = commands.add_parser(mode)
         command.add_argument("root", type=Path)
@@ -63,6 +73,14 @@ def main():
         print(json.dumps(history(root, limit=args.limit, before=args.before, job=args.job),
                          ensure_ascii=False, indent=2))
         return
+    if args.mode == "delegate":
+        grant = load_grant(args.grant)
+        if not args.approve:
+            print(json.dumps({"delegation": grant, "approval": digest(grant)}, ensure_ascii=False, indent=2))
+            return
+        with closing(connect(*projects(grant))) as db:
+            print(json.dumps({"delegated": register(db, grant, args.approve)}))
+        return
     if hasattr(args, "task"):
         plan = load(args.task)
         if args.mode == "plan":
@@ -71,14 +89,18 @@ def main():
                               "trusted_checks": {p: digest(s) for p, s in plan.scripts.items()},
                               "approval": plan.approval}, indent=2))
             return
-        if args.approve != plan.approval:
+        delegated = getattr(args, "delegated", None)
+        if delegated:
+            with closing(connect(*plan.projects)) as db:
+                authorize(db, plan, delegated, spend=False)
+        elif args.approve != plan.approval:
             raise ValueError("approval does not match current plan")
         if getattr(args, "terminal", None):
             from .terminal import launch
-            print(json.dumps(launch(plan, args.mode)))
+            print(json.dumps(launch(plan, args.mode, delegated)))
             return
         with closing(connect(*plan.projects)) as db:
-            print(run(db, plan, args.mode))
+            print(run(db, plan, args.mode, delegated=delegated))
         return
     root = args.root.resolve(strict=True)
     with closing(connect(root)) as db:
@@ -89,6 +111,8 @@ def main():
                 print("no managed task")
                 return
             print(json.dumps(usage(db, row, brief=args.brief, sessions=args.sessions), indent=2))
+        elif args.mode == "revoke":
+            print(revoke(db, root, args.delegation))
         elif args.mode == "resolve":
             result = resolve(db, root, args.job_id, "restore" if args.restore else "keep", args.approve)
             print(json.dumps(result, indent=2))

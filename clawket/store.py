@@ -58,6 +58,10 @@ def connect(*projects):
         CREATE TABLE IF NOT EXISTS history_notes (
             job TEXT PRIMARY KEY REFERENCES jobs(id), title TEXT NOT NULL,
             goal TEXT NOT NULL, milestones TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS delegations (
+            id TEXT PRIMARY KEY, root TEXT NOT NULL, approval TEXT NOT NULL UNIQUE,
+            terms TEXT NOT NULL, remaining INTEGER NOT NULL, expires REAL NOT NULL,
+            revoked INTEGER DEFAULT 0, created TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
     cleanup_backups(db)
     return db
@@ -164,9 +168,10 @@ class Job:
         self.generation += 1
 
 
-def claim(db, plan, mode):
+def claim(db, plan, mode, *, authorize=None):
     with transaction(db):
         plan.confirm()
+        delegated = authorize() if authorize else None
         root = str(plan.root)
         old = latest(db, root)
         for row in db.execute("""SELECT jobs.*, linked_roots.root AS linked FROM jobs
@@ -207,6 +212,7 @@ def claim(db, plan, mode):
                           WHERE id=?""", (job.generation, os.getpid(), step, plan.approval, job.id))
         job.record("reserved", {"mode": mode, "version": plan.approval,
                                 "model": plan.task.get("model"),
+                                "delegated": delegated,
                                 "execution": plan.task.get("mode", "proposal"),
                                 "total_steps": len(plan.task["steps"])})
         return job
