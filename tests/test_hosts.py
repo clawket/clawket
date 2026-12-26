@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -184,7 +185,7 @@ class OfflineClients(unittest.TestCase):
                 with patch.dict(os.environ, isolated_env(Path(tmp)), clear=True):
                     self.local_provider(host, Path(tmp))
 
-    def local_provider(self, host, base):
+    def local_provider(self, host, base, *, installed=False):
         with ThreadingHTTPServer(("127.0.0.1", 0), LocalProvider) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             url = f"http://127.0.0.1:{server.server_port}"
@@ -203,6 +204,8 @@ class OfflineClients(unittest.TestCase):
                 with patch.dict(os.environ, ANTHROPIC_BASE_URL=url), \
                         patch.object(tempfile, "tempdir", os.environ["TMPDIR"]), \
                         patch.object(hosts, "command", local_command):
+                    if installed:
+                        self.development(host, base, server, url)
                     self.exercise(host, base, server)
                     self.live_tools(host, base, server)
                     self.staged_tools(host, base, server)
@@ -372,3 +375,48 @@ else:
             for raw in (png, "match reference", "baseline_px", "gap_px"):
                 self.assertNotIn(raw, str(events))
             self.assertEqual(runner.run(db, plan.load(task), "review"), "done")
+
+    def development(self, host, base, server, url):
+        from test_handoff import trees, git
+        from clawket.handoff import bind, restore
+        repo, first, second = trees(base)
+        for root in (first, second):
+            (root / "report").write_text("PRIVATE_SOURCE")
+        check = base / "pinned.py"
+        check.write_text('import sys,json\nif "HEADER" in json.load(sys.stdin)["report"]: print("PASS")')
+        task = base / "import.json"
+        steps = [dict(goal="header", check=str(check), note=dict(decision="KEEP_HEADER", reason="layout")),
+                 dict(goal="append body", check=str(check))]
+        task.write_text(json.dumps(dict(root=str(first), goal="UPDATE_REPORT", steps=steps, host=host,
+                                        worktrees=True, write=["report"])))
+        server.requests = []
+        server.reply = lambda req: '{"changes":{"report":"HEADER"}}'
+        with closing(store.connect(first)) as db:
+            self.assertEqual(runner.run(db, plan.load(task), "run"), "paused")
+            job = store.latest(db, first)["id"]
+            task.unlink()
+            check.unlink()
+            git(repo, "worktree", "remove", "--force", first)
+            with self.assertRaises(ValueError):
+                bind(db, job, 1, second)
+            (second / "report").write_text("HEADER")
+            bind(db, job, 1, second, 1)
+            server.reply = lambda req: "OK"
+            args = (["claude", "-p", "hello", "--tools", ""] if host == "claude" else [
+                "codex", "exec", "--sandbox", "read-only", "-c", 'model_provider="mock"',
+                "-c", 'model_providers.mock.name="mock"', "-c", f'model_providers.mock.base_url="{url}"',
+                "-c", 'model_providers.mock.wire_api="responses"', "--model", "gpt-5", "hello"])
+            for cwd in (repo, second):
+                server.requests = []
+                proc = subprocess.run(args, cwd=cwd, text=True, input="", capture_output=True, timeout=40)
+                self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+                data = json.dumps(server.requests)
+                self.assertTrue(server.requests)
+                for marker in (job, "KEEP_HEADER", "UPDATE_REPORT", "append body"):
+                    self.assertEqual(marker in data, cwd == second, (marker, proc.stderr[-500:]))
+                self.assertNotIn("PRIVATE_SOURCE", data)
+                self.assertNotIn("pinned.py", data)
+            server.reply = lambda req: '{"changes":{"report":"HEADER BODY"}}'
+            self.assertEqual(runner.run(db, restore(db, job), "resume"), "review")
+            self.assertEqual((second / "report").read_text(), "HEADER BODY")
+            self.assertEqual(runner.run(db, restore(db, job), "review"), "done")

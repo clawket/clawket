@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .bridge import MAX_MESSAGE, TOOLS, write_json
 from .feedback import CheckFailure, RepeatedFailure
-from .plan import digest
+from .plan import digest, handoff_note
 from .scope import MAX_FILE, MAX_TOTAL
 
 
@@ -29,6 +29,7 @@ class Workspace:
         self.baseline = plan.files
         self.files = plan.files.copy()
         self.replies = {}
+        self.notes = {}
         self.requests = 0
         self.checked = None
         self.failures = {}
@@ -138,6 +139,9 @@ class Workspace:
             self.checked = True
             self.proof = result if isinstance(result, dict) else {}
             self.measure("error", 0, self.proof.get("metrics", {}).get("error"))
+        step = self.plan.task["steps"][self.index]
+        if self.plan.tree and "note" in step:
+            self.notes[self.index + 1] = handoff_note(step["note"], self.files)
         result = {"status": "PASS"}
         if self.proof:
             result["metrics"] = self.proof["metrics"]

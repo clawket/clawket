@@ -10,12 +10,13 @@ from pathlib import Path
 
 from .bridge import plugin_version
 from .delegation import authorize, load_grant, projects, register, revoke
+from .handoff import bind, detail, restore
 from .history import history
 from .plan import digest, load
 from .recovery import resolve
 from .report import usage
 from .runner import run
-from .store import connect, control, latest
+from .store import connect, control, latest, read_snapshot
 
 
 def main():
@@ -32,9 +33,21 @@ def main():
     select = listing.add_mutually_exclusive_group()
     select.add_argument("--before", metavar="JOB_ID", help="continue with older jobs in the same selection")
     select.add_argument("--job", metavar="JOB_ID", help="show one job with milestones and per-session usage")
+    command = commands.add_parser("handoff", help="inspect stored progress and worktree links")
+    command.add_argument("job_id")
+    command = commands.add_parser("bind", help="record the current PR or bind the next worktree")
+    command.add_argument("job_id")
+    command.add_argument("root", type=Path, nargs="?")
+    command.add_argument("--binding", type=int, required=True)
+    command.add_argument("--pr", type=int, help="PR number for the outgoing worktree")
     for mode in ("plan", "run", "resume", "review"):
         command = commands.add_parser(mode)
-        command.add_argument("task", type=Path)
+        if mode == "run":
+            command.add_argument("task", type=Path)
+        else:
+            source = command.add_mutually_exclusive_group(required=True)
+            source.add_argument("task", type=Path, nargs="?")
+            source.add_argument("--job", help="load approved instructions and checks from SQLite")
         if mode == "review":
             command.add_argument("--approve", required=True, help="digest shown by plan")
         if mode in ("run", "resume"):
@@ -81,13 +94,26 @@ def main():
         with closing(connect(*projects(grant))) as db:
             print(json.dumps({"delegated": register(db, grant, args.approve)}))
         return
+    if args.mode in ("handoff", "bind"):
+        if args.mode == "handoff":
+            with read_snapshot() as db:
+                result = detail(db, args.job_id)
+        else:
+            with closing(connect()) as db:
+                result = bind(db, args.job_id, args.binding, args.root, args.pr)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
     if hasattr(args, "task"):
-        plan = load(args.task)
+        if args.task:
+            plan = load(args.task)
+        else:
+            with read_snapshot() as db:
+                plan = restore(db, args.job)
         if args.mode == "plan":
             print(json.dumps({"task": plan.task, "root": str(plan.root),
                               "files": {p: digest(s) for p, s in plan.files.items()},
                               "trusted_checks": {p: digest(s) for p, s in plan.scripts.items()},
-                              "approval": plan.approval}, indent=2))
+                              "worktree": plan.tree, "approval": plan.approval}, indent=2))
             return
         delegated = getattr(args, "delegated", None)
         if delegated:

@@ -18,9 +18,10 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from clawket.bridge import write_json
+from clawket.handoff import restore
 from clawket.plan import digest, load
 from clawket.runner import run
-from clawket.store import connect, data_dir
+from clawket.store import connect, data_dir, read_snapshot
 
 
 def profile(host):
@@ -80,7 +81,7 @@ def launch(plan, mode, delegated=None):
         if receive(folder / "ready") != expected:
             raise ValueError("cmux workspace or surface mismatch")
         plan.confirm()
-        write_json(folder / "permit", dict(expected, task=str(plan.path), approval=plan.approval,
+        write_json(folder / "permit", dict(expected, task=str(plan.path), job=plan.job_id, approval=plan.approval,
                    mode=mode, delegated=delegated, profile=settings, binary=binary, tmpdir=os.getenv("TMPDIR")))
         receipt = receive(folder / "accepted")
         if any(receipt.get(k) != v for k, v in expected.items()) or not receipt.get("job_id"):
@@ -100,7 +101,12 @@ def serve(folder):
         permit = receive(folder / "permit", timeout=30)
         if any(permit.get(k) != v for k, v in current.items()):
             raise ValueError("cmux identity changed")
-        plan = load(permit["task"])
+        os.environ["XDG_DATA_HOME"] = str(folder.parent.parent)
+        if permit.get("job"):
+            with read_snapshot() as db:
+                plan = restore(db, permit["job"])
+        else:
+            plan = load(permit["task"])
         host = plan.task["host"]
         if (plan.approval != permit["approval"] or permit["mode"] not in ("run", "resume")
                 or profile(host) != permit["profile"]):
@@ -109,7 +115,6 @@ def serve(folder):
         os.environ["PATH"] = str(binary.parent) + os.pathsep + os.environ["PATH"]
         if not binary.is_absolute() or shutil.which(host) != str(binary):
             raise ValueError("host CLI changed")
-        os.environ["XDG_DATA_HOME"] = str(folder.parent.parent)
         if permit.get("tmpdir"):
             os.environ["TMPDIR"] = permit["tmpdir"]
         if data_dir(*plan.projects) != folder.parent:

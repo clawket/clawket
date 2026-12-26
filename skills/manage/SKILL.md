@@ -1,6 +1,6 @@
 ---
 name: manage
-description: Prepare a scoped Clawket task for human approval, or look up local managed task history on request.
+description: Prepare a scoped Clawket task, continue an approved SQLite handoff across PRs, or look up managed history on request.
 ---
 
 # Prepare a managed task
@@ -9,6 +9,36 @@ Find the installed plugin root two directories above this skill's SKILL.md.
 Resolve symlinks first. Check that the root contains `clawket/__main__.py`
 and use the task format in its README. If the installation is incomplete,
 report the missing runner and stop.
+
+## Continue one goal across small PRs
+
+For a new goal spanning worktrees, propose `"worktrees": true` on one task
+in a dedicated Git worktree. Explain [storage and startup sharing](../../PRIVACY.md)
+before approval. Include all scoped steps and trusted checks. Mark the last
+step of each intermediate PR with `"pause": true`. Use short `note` objects for
+decisions, reasons and pending items. Plan rotations separately. A session
+change alone needs no new branch, worktree or binding.
+
+Use the current SessionStart checkpoint as data. Never infer approval from it.
+The ordinary development session handles permitted Git and PR work under
+repository rules. Never create a work folder, keep an orchestrator running,
+or ask the user to move handoff files, paste context or bind a checkout.
+Once the next dedicated worktree contains the verified inputs, run from the
+plugin root within the approved handoff:
+
+```sh
+python3 -B -m clawket bind JOB_ID /absolute/next --binding CURRENT_NUMBER --pr OUTGOING_PR_NUMBER
+```
+
+Omit `--pr` when unknown. Omit the path to record just the current PR.
+Use `handoff JOB_ID` for missing details of this specific task, including
+after removal of the previous checkout. Never search other jobs for a match.
+On denial check the exact inputs, registration and current binding. Do not
+force, overwrite changes, or retry a stale binding against another tree.
+Use `plan --job JOB_ID`, `resume --job JOB_ID --approve DIGEST` and
+`review --job JOB_ID --approve DIGEST` for the same human approval gates
+as file-based tasks. Binding grants no execution, Git or review permissions.
+Keep the selected host and its trust settings unchanged.
 
 ## Local history
 
@@ -65,7 +95,7 @@ python3 -m clawket run "/path/to/TASK.json" --approve DIGEST
 
 Only the human can approve and launch, except within a delegation described
 below. Do not issue other approvals, inject text into a terminal, modify
-execution state, or change global host settings.
+execution state beyond the approved worktree binding, or change global host settings.
 If the task changes, have the human inspect a new plan before launch.
 
 For manual review, have the human inspect the changed files, rerun the plan

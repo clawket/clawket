@@ -170,6 +170,10 @@ def run(db, plan, mode, *, on_claim=None, delegated=None):
     total = len(task["steps"])
     job = claim(db, plan, mode, authorize=(
         lambda: authorize(db, plan, delegated)) if delegated else None)
+    if plan.tree:
+        # Once reserved, the approved source snapshot outlives the import files.
+        plan.path = None
+        plan.job_id = job.id
     phase = "reservation"
     try:
         if on_claim:
@@ -222,11 +226,18 @@ def run(db, plan, mode, *, on_claim=None, delegated=None):
                     plan.files = candidate
                     plan.confirm()
                     index += 1
+                    pause = task["steps"][index-1].get("pause")
                     state = ("done" if "review" in task else "review") if final else (
-                        "checkpoint" if remaining else "paused")
+                        "checkpoint" if remaining and not pause else "paused")
                     detail = {"version": plan.approval, "verified": index}
                     if state == "paused":
-                        detail["phase"] = "restart_limit"
+                        detail["phase"] = "planned_pause" if pause else "restart_limit"
+                    if plan.tree:
+                        notes = ws.notes if ws else {}
+                        if not ws and "note" in task["steps"][index-1]:
+                            notes[index] = handoff_note(task["steps"][index-1]["note"], candidate)
+                        db.executemany("INSERT INTO decisions VALUES (?,?,?)",
+                                       ((job.id, i, json.dumps(note)) for i, note in notes.items()))
                     retire(db, job.id)
                     job.record(state, detail, state=state, step=index,
                                version=plan.approval, owner=os.getpid() if state == "checkpoint" else None)

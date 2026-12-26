@@ -108,6 +108,15 @@ for event, facts in (("재개", resume), ("기동", launch), ("변경", write)):
     check("취소됨", event, facts, None)
 check("일시 정지", "교체", rotate, None)
 
+# Moving a checkpoint neither launches a child nor spends a restart.
+move = "승인 유휴 정리확인 반영대조 동일저장소 등록트리 버전일치 현재연결"
+require_all("일시 정지", "트리연결", move, "일시 정지")
+check("실행 중", "트리연결", move, None)
+for state in ("일시 정지", "검토 대기"):
+    require_all(state, "문맥조회", "현재연결 등록트리 버전일치 승인 유휴 반영대조 호스트일치", state)
+require_all("검증 중", "검토요청", "소유 승인 쓰기종료 최종검증 버전일치 근거저장 수동검토", "검토 대기")
+require_all("검토 대기", "검토", "승인 유휴 사용자 버전일치 반영대조", "검증 중")
+
 # 8. Verification is independent of an agent's success message.
 finish = "소유 승인 쓰기종료 최종검증 버전일치 리뷰충족 근거저장"
 require_all("실행 중", "완료요청", "소유 승인", "검증 중")
@@ -150,11 +159,15 @@ for middle in ([], [("압축", "소유 승인")], transfer, transfer * 2, inline
     count += 1
 # Even with every condition present, writes must be confined to the owner.
 all_facts = " ".join(sorted(set().union(*(facts for facts, _ in rules.values()))))
-states = {"대기", *active, "검증 중", "일시 정지", "완료", "취소됨"}
+states = {"대기", *active, "검토 대기", "검증 중", "일시 정지", "완료", "취소됨"}
 for state in states:
     if state != "실행 중":
         check(state, "변경", all_facts, None)
         check(state, "단계전환", all_facts, None)
+    if state != "일시 정지":
+        check(state, "트리연결", all_facts, None)
+    if state not in ("일시 정지", "검토 대기"):
+        check(state, "문맥조회", all_facts, None)
     if state != "예약됨":
         check(state, "기동", all_facts, None)
     if state not in ("완료", "취소됨"):

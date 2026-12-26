@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .git_tree import inspect_tree
 from .scope import MAX_TOTAL, canonical, overlaps, resolve_target, snapshot, text_size
 
 
@@ -42,7 +43,7 @@ def validate_history(history, count):
 
 @dataclass
 class Plan:
-    path: Path
+    path: Path | None
     root: Path
     task: dict
     scripts: dict
@@ -51,20 +52,30 @@ class Plan:
     # Set only by a delegation: checks the finished draft must pass besides its steps.
     agreed: dict = field(default_factory=dict)
 
+    tree: dict | None = None
+    job_id: str | None = None
+
     @property
     def projects(self):
         return (self.root, *self.roots.values())
 
     @property
     def policy(self):
-        return digest([str(self.root), self.task, self.scripts])
+        parts = [str(self.root), self.task, self.scripts]
+        if self.tree:
+            parts.append(self.tree)
+        return digest(parts)
 
     @property
     def approval(self):
         return digest([self.policy, self.files])
 
     def confirm(self):
-        if load(self.path).approval != self.approval:
+        if self.path is None:
+            if ((self.tree and inspect_tree(self.root) != self.tree)
+                    or snapshot(self.root, list(self.files), roots=self.roots) != self.files):
+                raise ValueError("worktree or approved inputs changed")
+        elif load(self.path).approval != self.approval:
             raise ValueError("task, verifier or inputs changed; inspect and plan again")
 
     def writable(self, index):
@@ -114,7 +125,7 @@ def validate_steps(task, names):
     tools = task.get("mode") == "tools"
     for index, step in enumerate(steps):
         if (not isinstance(step, dict) or not {"goal", "check"} <= step.keys()
-                or step.keys() - {"goal", "check", "write", "handoff", "note", "evidence"}):
+                or step.keys() - {"goal", "check", "write", "handoff", "note", "evidence", "pause"}):
             raise ValueError("invalid step, expected goal and check")
         text(step["goal"])
         scripts[text(step["check"])] = None
@@ -126,6 +137,9 @@ def validate_steps(task, names):
         if "handoff" in step and (type(step["handoff"]) is not bool
                                   or (not step["handoff"] and (not tools or index + 1 == len(steps)))):
             raise ValueError("handoff must be boolean, only tools can continue into a following step")
+        if "pause" in step and (not task.get("worktrees") or step["pause"] is not True
+                                or step.get("handoff") is False or index + 1 == len(steps)):
+            raise ValueError("pause requires a non-final worktree checkpoint with handoff enabled")
         if "note" in step:
             note = step["note"]
             if isinstance(note, str):
@@ -145,9 +159,13 @@ def validate_steps(task, names):
 def load(path):
     path = Path(path).absolute()
     task = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    return build(task, path=path)
+
+
+def build(task, *, path=None, sources=None, expected_repository=None):
     if not isinstance(task, dict) or task.keys() - {
         "root", "roots", "host", "goal", "write", "read", "steps", "review", "max_restarts", "mode",
-        "model", "backup", "history"
+        "model", "backup", "history", "worktrees"
     }:
         raise ValueError("invalid task fields")
     root = Path(text(task["root"]))
@@ -167,6 +185,13 @@ def load(path):
             raise ValueError("project directories must not overlap")
         roots[label] = other
         extra[label] = str(other)
+    if type(task.get("worktrees", False)) is not bool:
+        raise ValueError("worktrees must be a boolean")
+    tree = inspect_tree(root) if task.get("worktrees") else None
+    if expected_repository and (not tree or tree["repository"] != expected_repository):
+        raise ValueError("expected another worktree of the same repository")
+    if tree:
+        task["root"] = str(root)
     if task["host"] not in ("claude", "codex"):
         raise ValueError("choose claude or codex")
     text(task["goal"])
@@ -197,10 +222,13 @@ def load(path):
         scripts[review] = None
     for name in scripts:
         script = Path(name)
-        if (not script.is_absolute() or not script.is_file()
+        if sources is not None:
+            source = sources[name]
+        elif (not script.is_absolute() or not script.is_file()
                 or any(overlaps(script.resolve(), base) for base in (root, *roots.values()))):
             raise ValueError("check and review must be trusted absolute Python files outside the project")
-        source = script.read_text(encoding="utf-8")
+        else:
+            source = script.read_text(encoding="utf-8")
         if not source.strip() or len(source.encode()) > 65536:
             raise ValueError("expected nonempty check up to 64 KiB")
         compile(source, name, "exec")
@@ -213,7 +241,7 @@ def load(path):
         base, relative = resolve_target(root, name, roots)
         used.add(base)
         target = (base / relative).resolve()
-        if name in write and canonical(target) == canonical(path.resolve()):
+        if path and name in write and canonical(target) == canonical(path.resolve()):
             raise ValueError("cannot edit the task itself")
         if any(overlaps(target, plugin / folder) for folder in
                ("clawket", "hooks", "skills", ".claude-plugin", ".codex-plugin")):
@@ -223,7 +251,7 @@ def load(path):
     files = snapshot(root, names, roots=roots)
     if any(files[name] is None for name in read):
         raise ValueError("read input missing")
-    return Plan(path, root, task, scripts, files, roots)
+    return Plan(path, root, task, scripts, files, roots, tree=tree)
 
 
 def prompt(plan, index):

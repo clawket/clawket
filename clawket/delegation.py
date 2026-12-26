@@ -121,6 +121,8 @@ def outside(plan, grant):
     root = Path(grant["root"])
     roots = {label: Path(base) for label, base in grant["roots"].items()}
     # Checks read files by label, so a label must keep its approved directory.
+    if task.get("worktrees"):
+        return "worktrees"
     if plan.root != root or plan.roots.items() - roots.items():
         return "project"
     if task["host"] not in grant["hosts"]:
