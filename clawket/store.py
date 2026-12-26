@@ -35,6 +35,18 @@ def database_path(*projects, create=True):
     return path
 
 
+@contextmanager
+def read_snapshot(*projects):
+    path = database_path(*projects, create=False)
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        yield db
+    finally:
+        db.close()
+
+
 def connect(*projects):
     db = sqlite3.connect(database_path(*projects), isolation_level=None)
     db.row_factory = sqlite3.Row
@@ -58,6 +70,16 @@ def connect(*projects):
         CREATE TABLE IF NOT EXISTS history_notes (
             job TEXT PRIMARY KEY REFERENCES jobs(id), title TEXT NOT NULL,
             goal TEXT NOT NULL, milestones TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS task_specs (
+            job TEXT PRIMARY KEY REFERENCES jobs(id), task TEXT NOT NULL,
+            scripts TEXT NOT NULL, original_policy TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS bindings (
+            job TEXT NOT NULL REFERENCES jobs(id), sequence INTEGER NOT NULL,
+            root TEXT NOT NULL, tree TEXT NOT NULL, step INTEGER NOT NULL,
+            version TEXT NOT NULL, pr INTEGER, PRIMARY KEY(job, sequence));
+        CREATE TABLE IF NOT EXISTS decisions (
+            job TEXT NOT NULL REFERENCES jobs(id), step INTEGER NOT NULL,
+            note TEXT NOT NULL, PRIMARY KEY(job, step));
         CREATE TABLE IF NOT EXISTS delegations (
             id TEXT PRIMARY KEY, root TEXT NOT NULL, approval TEXT NOT NULL UNIQUE,
             terms TEXT NOT NULL, remaining INTEGER NOT NULL, expires REAL NOT NULL,
@@ -112,7 +134,10 @@ PROJECT_MATCH = "(root=:root OR id IN (SELECT job FROM linked_roots WHERE root=:
 
 
 def latest(db, root):
-    return db.execute(f"SELECT * FROM jobs WHERE {PROJECT_MATCH} ORDER BY rowid DESC LIMIT 1",
+    # A task can move into a checkout whose last finished job is newer.
+    return db.execute(f"""SELECT * FROM jobs WHERE {PROJECT_MATCH}
+                         ORDER BY (state NOT IN ('done','cancelled')) DESC,
+                                  (SELECT max(rowid) FROM events WHERE job=jobs.id) DESC, rowid DESC LIMIT 1""",
                       {"root": str(root)}).fetchone()
 
 
@@ -168,26 +193,30 @@ class Job:
         self.generation += 1
 
 
+def check_available(db, plan, current):
+    for row in db.execute("""SELECT jobs.*, linked_roots.root AS linked FROM jobs
+                            LEFT JOIN linked_roots ON jobs.id=linked_roots.job
+                            WHERE owner IS NOT NULL OR state NOT IN ('done', 'cancelled')"""):
+        for target in (row["root"], row["linked"]):
+            if target is None:
+                continue
+            if any(overlaps(p, Path(target)) for p in plan.projects):
+                if row["owner"]:
+                    raise ValueError("writer reserved; inspect status and recover only after exit")
+                if pending(db, row["id"]):
+                    raise ValueError("unresolved publication, inspect status and resolve before resuming")
+            if row["id"] != current and any(
+                    canonical(p) == canonical(target) for p in plan.projects):
+                raise ValueError("unfinished task; resume, review or cancel first")
+
+
 def claim(db, plan, mode, *, authorize=None):
     with transaction(db):
         plan.confirm()
         delegated = authorize() if authorize else None
         root = str(plan.root)
         old = latest(db, root)
-        for row in db.execute("""SELECT jobs.*, linked_roots.root AS linked FROM jobs
-                                LEFT JOIN linked_roots ON jobs.id=linked_roots.job
-                                WHERE owner IS NOT NULL OR state NOT IN ('done', 'cancelled')"""):
-            for target in (row["root"], row["linked"]):
-                if target is None:
-                    continue
-                if any(overlaps(p, Path(target)) for p in plan.projects):
-                    if row["owner"]:
-                        raise ValueError("writer reserved; inspect status and recover only after exit")
-                    if pending(db, row["id"]):
-                        raise ValueError("unresolved publication, inspect status and resolve before resuming")
-                if (not old or row["id"] != old["id"] or mode == "run") and any(
-                        canonical(p) == canonical(target) for p in plan.projects):
-                    raise ValueError("unfinished task; resume, review or cancel first")
+        check_available(db, plan, old["id"] if old and mode != "run" else None)
         if mode == "run":
             job = Job(db, token_hex(12), 1)
             db.execute("""INSERT INTO jobs(id,root,policy,version,host,state,generation,owner,remaining)
@@ -206,10 +235,19 @@ def claim(db, plan, mode, *, authorize=None):
                 raise ValueError(f"expected a matching task in {required}")
             if mode == "review" and old["version"] != plan.approval:
                 raise ValueError("review target changed; cancel and create a new task")
+            if plan.job_id and old["id"] != plan.job_id:
+                raise ValueError("stale job id")
             job = Job(db, old["id"], old["generation"] + 1)
             step = old["step"] if old["version"] == plan.approval else 0
             db.execute("""UPDATE jobs SET generation=?,owner=?,step=?,version=?,state='reserved'
                           WHERE id=?""", (job.generation, os.getpid(), step, plan.approval, job.id))
+        if plan.tree and mode == "run":
+            db.execute("INSERT INTO task_specs VALUES (?,?,?,?)",
+                       (job.id, json.dumps(plan.task), json.dumps(plan.scripts), plan.policy))
+            db.execute("INSERT INTO bindings VALUES (?,1,?,?,0,?,NULL)",
+                       (job.id, root, json.dumps(plan.tree), plan.approval))
+        elif plan.tree and step == 0:
+            db.execute("DELETE FROM decisions WHERE job=?", (job.id,))
         job.record("reserved", {"mode": mode, "version": plan.approval,
                                 "model": plan.task.get("model"),
                                 "delegated": delegated,

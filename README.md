@@ -238,13 +238,52 @@ For a normal terminal or Orca, run the command directly without this option.
   reported input and output across all attempts only after completion and
   only with complete input and output reporting.
 
+### Continue one goal across PRs
+
+Have the development session prepare a dedicated Git worktree and include
+`"worktrees": true` in the initial task. Review [what SQLite retains](PRIVACY.md)
+and approve with the regular plan and run commands. Use `"pause": true` on
+the last step of an intermediate PR to stop after publication, even with
+automatic restarts left. Keep `handoff` enabled on that step. Other session
+switches can happen in place. Existing path-specific delegations cannot
+enable this mode.
+
+The development session handles authorized Git operations and binding.
+Clawket never creates branches, transfers files or opens PRs. The next
+checkout must belong to the same local repository and reproduce every
+approved input at the checkpoint, including untracked files. Extra project
+roots stay fixed. Once reserved, the task and verifier files can disappear.
+After preserving the checkpoint in Git or otherwise, the old worktree may
+also be removed. The common Git directory must survive.
+
+```sh
+python3 -m clawket handoff JOB_ID
+python3 -m clawket bind JOB_ID /absolute/next --binding 1 --pr 41
+python3 -m clawket plan --job JOB_ID
+python3 -m clawket resume --job JOB_ID --approve DIGEST
+```
+
+Here 1 is the current binding number and 41 identifies its outgoing PR.
+Omit the path to record only a PR, including the final one. Omit `--pr` if
+unknown. Binding requires an idle paused job, leaves its budget intact and
+starts no process. On failure inspect `handoff JOB_ID` and the target files.
+Only resume with approval for the current digest. At manual review inspect
+the result and use `plan --job JOB_ID` again before
+`review --job JOB_ID --approve DIGEST`.
+
+With installed, trusted hooks, a new Claude Code or Codex chat in the exact
+dedicated root on the selected host automatically receives a short checkpoint
+while paused or awaiting review. No copy or restore command is needed.
+Keep unrelated chats outside that worktree. A changed branch, changed inputs,
+busy job or unavailable hook gives no context. Clawket never changes hook trust.
+
 ### Look up earlier work
 
 When preparing a new task, `clawket:manage` proposes a short local record.
 Review the optional `history` block before approving. Use a single line for
 each field. The title allows 120 characters and the short goal allows 320.
 Milestone labels are optional. If present, supply one per step, up to 160
-characters each. Omit the block for operational records only. See
+characters each. Omit the block to skip display text. See
 [data boundaries](PRIVACY.md) before storing sensitive information.
 
 ```sh
@@ -286,6 +325,8 @@ Approving the keep preview closes the job and discards any recovery copy.
 
 ## Install or upgrade
 
+**Upgrading from v4.2** keeps existing jobs and delegations. Finish worktree jobs before rolling back. To return to v4.2, install the verified v4.2.0 marketplace ZIP as described below in a separate profile. Older clients cannot resume SQLite worktree jobs.
+
 **Upgrading from v4.0** keeps the existing database. Earlier jobs remain
 queryable with null titles and goals. Finish active work before switching
 versions. v4.0 cannot parse a task with a `history` block. Keep v4.1 or later
@@ -322,7 +363,7 @@ first to avoid loading the skill twice.
 
 In a fresh session, use `clawket:manage`
 to describe the change, allowed files and acceptance checks. Review the task
-and trusted scripts before approving. Unmanaged chats receive no work history.
+and trusted scripts before approving. Display history is excluded from startup context.
 Remove local process, job and workspace IDs before sharing status output.
 The skill helps prepare a task. Only the supervisor starts managed children.
 Claude receives a pre-tool hook and has its built-in tools disabled. Codex

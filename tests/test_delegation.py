@@ -61,6 +61,16 @@ class Delegation(Base):
         self.assertEqual(self.target.read_text(), "value")
         self.assertEqual(self.db("SELECT remaining FROM delegations"), [(2,)])
 
+    def test_fixed_root_delegation_cannot_opt_into_worktree_sharing(self):
+        from test_handoff import git
+        git(self.root, "init", "-q")
+        token = self.delegate()
+        self.save(worktrees=True)
+        self.cli("plan", self.task)
+        self.start(token, ok=False)
+        self.assertEqual(self.db("SELECT remaining FROM delegations"), [(2,)])
+        self.assertEqual(self.db("SELECT job FROM task_specs"), [])
+
     def test_linked_labels_keep_their_directories(self):
         links = {}
         for label in ("api", "web"):

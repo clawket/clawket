@@ -36,5 +36,9 @@ candidate over an active v3 profile for testing.
 Set `CLAWKET_TEST_INSTALL=1` to install the generated marketplace into
 temporary profiles, compare installed files, run the same loopback scenarios
 from the installed package and remove it. Each host runs with a separate home.
+The installed test also starts ordinary sessions in two Git worktrees against
+the loopback provider. It simulates trust for the verified SessionStart hook
+only inside the disposable Codex home. Worktree checks use Git with
+`rev-parse --path-format=absolute` and `worktree list --porcelain -z`.
 Keep local marketplace directories available for as long as their installations
 are in use.
