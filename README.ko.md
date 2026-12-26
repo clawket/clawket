@@ -3,6 +3,18 @@
 [English](README.md) · [데이터 경계](PRIVACY.md)
 
 한 프로젝트에서 한 실행기만 파일을 변경합니다. Claude Code 또는 Codex가 한 세션에서 관련 단계를 처리하거나, 검증한 지점에서 새 세션으로 넘길 수 있습니다. 일반 터미널, cmux, Orca에서 같은 명령을 사용합니다. 기존 창에 키를 보내지 않습니다.
+## 대화형 세션 기록
+
+[저장과 공유 범위](PRIVACY.md#interactive-checkpoints)를 확인한 뒤 Git 브랜치에서
+아래 경로를 설치된 플러그인 경로로 바꿔 실행한다. 신뢰한 시작 훅이 실행되어야
+등록된다. 상태 확인과 검사 결과 저장 방법은 manage 스킬에 있다.
+호스트 도구와 권한은 그대로 유지되며 관리 작업의 실행 제한은 적용되지 않는다.
+
+```sh
+python3 -I -B /path/to/plugin/clawket/interactive.py launch codex
+python3 -I -B /path/to/plugin/clawket/interactive.py launch claude
+```
+
 
 ## 준비
 
