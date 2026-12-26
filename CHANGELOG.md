@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.4.0
+
+- Opt in to local interactive checkpoints with native host tools. A trusted startup hook registers the session. A successful local check can save a short summary for the next matching launch.
+
 ## 4.3.0
 
 - Opt in to SQLite handoff with `"worktrees": true`. Pause at PR boundaries, bind a verified worktree of the same repository and resume by job ID. Session rotation remains independent of PRs.

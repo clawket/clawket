@@ -11,7 +11,7 @@
       "name": "clawket",
       "source": "./",
       "description": "Keep one approved task within scope while passing verified progress between sessions.",
-      "version": "4.3.0"
+      "version": "4.4.0"
     }
   ]
 }

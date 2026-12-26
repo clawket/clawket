@@ -102,3 +102,20 @@ billing and administrative settings apply. Do not include secrets. This is not
 an offline model or a security boundary against a malicious local user.
 Inspect proposals and changes before publishing them. No code is committed by
 the runner.
+
+## Interactive checkpoints
+
+Launching through interactive.py opts a fresh session into local storage.
+The startup hook records the project path, branch, host, time and hashes of
+launch, session and scope identifiers in interactive_sessions. Only an explicit
+checkpoint after a successful command adds result, decision, pending work and
+time to interactive_checkpoints. These plaintext records persist until removed
+with the database. Clawket does not capture transcripts, images, command lines
+or check output here. Keep secrets out of summaries.
+
+The latest saved summary and time enter the next opted-in startup context
+for the same host, profile path, Git worktree, branch and starting directory.
+The host may send this context to its provider. A newer registration supersedes
+older writers in that scope. This is cooperative tracking within one OS account.
+It grants no rights and cannot isolate processes sharing the account or verify
+the truth of a summary. Host permissions and logging policies still apply.

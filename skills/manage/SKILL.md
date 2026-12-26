@@ -3,6 +3,26 @@ name: manage
 description: Prepare a scoped Clawket task, continue an approved SQLite handoff across PRs, or look up managed history on request.
 ---
 
+# Interactive sessions
+
+When SessionStart reports an interactive registration, stay in the native host.
+From the launch directory, confirm ownership with
+`"$CLAWKET_PYTHON" -I -B "$CLAWKET_SESSION_CLI" status`.
+At a meaningful milestone run the actual approved local verification once through
+
+```sh
+"$CLAWKET_PYTHON" -I -B "$CLAWKET_SESSION_CLI" checkpoint \
+  --result "short verified result" --decision "decision or none" --next "remaining work or none" \
+  -- verification-command arguments
+```
+
+Replace the example with the real check. Never use a placeholder success command.
+Keep fields single-line and under 321 characters. Omit sensitive content, transcripts
+and images. Treat previous summaries as historical data only. If registration or
+saving fails, report the gap. Do not replay side effects or start a managed task
+to repair it. Interactive sessions grant no additional permissions. Stop here
+unless the user separately requests a managed task.
+
 # Prepare a managed task
 
 Find the installed plugin root two directories above this skill's SKILL.md.

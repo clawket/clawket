@@ -47,7 +47,8 @@ def invoke(job, plan, argv, data, *, agent, workspace=None, nested=False):
     with tempfile.TemporaryDirectory(prefix="clawket-") as tmp, tempfile.TemporaryFile() as output:
         if any(Path(tmp).resolve().is_relative_to(base) for base in plan.projects):
             raise ValueError("temporary storage must be outside the project")
-        env = dict(os.environ, CLAWKET_MANAGED="1", PWD=tmp) if agent else {"LANG": "C"}
+        from .interactive import child_environment
+        env = dict(child_environment(), CLAWKET_MANAGED="1", PWD=tmp) if agent else {"LANG": "C"}
         folder = None
         if agent:
             if workspace:

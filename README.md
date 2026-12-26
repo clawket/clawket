@@ -9,6 +9,18 @@ No previous transcript, dashboard, background daemon or model API client is requ
 
 [Install or upgrade the plugin](#install-or-upgrade) to prepare a task in your host.
 The runner also works from a checkout or the unpacked release.
+## Interactive checkpoints
+
+From a Git branch, use the installed plugin directory in the command below.
+Read the [storage and sharing terms](PRIVACY.md#interactive-checkpoints) first.
+The trusted startup hook must run. The manage skill explains status and saving.
+Native tools remain available. Managed task controls do not apply.
+
+```sh
+python3 -I -B /path/to/plugin/clawket/interactive.py launch codex
+python3 -I -B /path/to/plugin/clawket/interactive.py launch claude
+```
+
 
 ## Start locally
 
