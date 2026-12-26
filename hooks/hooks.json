@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ \"$CLAWKET_MANAGED\" = 1 ]; then printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Only propose changes to the supplied files. Use no tools. Respond with the JSON requested in the task prompt.\"}}'; fi",
+            "command": "if [ \"$CLAWKET_MANAGED\" = 1 ]; then printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Only propose changes to the supplied files. Use no tools. Respond with the JSON requested in the task prompt.\"}}'; elif [ -n \"$CLAUDE_PLUGIN_ROOT\" ]; then python3 -I -B \"$CLAUDE_PLUGIN_ROOT/clawket/session_start.py\" 2>/dev/null || :; fi",
             "timeout": 5
           }
         ]

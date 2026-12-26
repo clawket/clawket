@@ -91,6 +91,25 @@ else:
         self.assertEqual(final["metrics"]["prefilter"], status["metrics"]["prefilter"])
         self.assertEqual([p.read_text() for p in self.root.iterdir()], ["8"] * 3)
 
+    def test_sqlite_keeps_grouped_decisions_only_after_publication(self):
+        from test_handoff import git
+        git(self.root, "init", "-q")
+        self.steps[0]["note"] = dict(decision="frame", reason="first")
+        self.steps[1]["pause"] = True
+        self.task.write_text(json.dumps(dict(self.config, worktrees=True)))
+        self.attempt(self.both[:2], ok=False)
+        job = json.loads(self.cli("status", self.root))["id"]
+        self.assertEqual(json.loads(self.cli("handoff", job))["decisions"], [])
+        self.assertEqual(self.attempt(self.both, mode="resume"), "paused")
+        data = json.loads(self.cli("handoff", job))
+        self.assertEqual([n["decision"] for n in data["decisions"]], ["frame", "size 8"])
+        self.assertEqual(data["pending"], ["finish"])
+        self.task.unlink()
+        for step in self.steps:
+            Path(step["check"]).unlink()
+        key = json.loads(self.cli("plan", "--job", job))["approval"]
+        self.assertEqual(self.cli("resume", "--job", job, "--approve", key), "review")
+
     def test_early_ready_and_unchanged_verification_do_not_publish(self):
         self.attempt(self.both[:2], ok=False)
         self.assertEqual((self.root / "frame").read_text(), "0")

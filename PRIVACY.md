@@ -11,7 +11,7 @@ Since v4.1, an approved task can include a `history` object. Its display
 title, short goal and optional milestone labels are stored as plain text
 when the job is reserved. The manage skill proposes these fields for new
 tasks. Inspect them before approval. Omit the object to keep only operational
-records. The runner never copies execution instructions into this table.
+records on file-based tasks. The runner never copies execution instructions into this table.
 The display fields do not enter child prompts, ordinary status output or tool
 replies. A history query returns them to its caller. If you ask a host agent
 to look them up, the selected results can enter that host's context.
@@ -26,9 +26,32 @@ backups private. Earlier jobs have no display text to reconstruct.
 Clawket stores the project paths, task and input fingerprints, process identifiers,
 progress, requested model, execution mode, event timestamps, tool names and
 result sizes, verification fingerprints and reported token counts. It does not store
-raw conversations, file contents, screenshots or verifier output in SQLite.
-Your task and check files remain on disk. The runner uses temporary files for
+raw conversations, project file snapshots, screenshots or raw verifier output
+in SQLite. The runner does not remove your task and check files. The runner uses temporary files for
 child output. Treat the local machine and trusted check scripts as privileged.
+
+## SQLite worktree handoff
+
+Approving `"worktrees": true` also retains the complete task specification
+(including instructions, paths and optional history), check, evidence and
+review source, verified decision notes including any extracted from approved
+files, Git directory identities, branches and PR numbers in plain text.
+This applies even if you omit history. These records have no automatic expiry.
+Deleting import files or a checkout does not erase them. Keep credentials out
+of scripts and notes. Treat the database as trusted executable input.
+`handoff JOB_ID` and `plan --job JOB_ID` can reveal private task details.
+
+Dedicate that checkout to the task. Every new top-level chat of the selected
+host started at the exact active root and branch can receive the same short
+checkpoint while paused or awaiting review. The host may retain it. This
+includes the job ID, binding number, progress, goal and step excerpts,
+current write paths and the most recent verified note. The hook does not
+return source, display history, raw events or file snapshots. It cannot infer
+the intent of a future prompt or distinguish accounts sharing local data.
+Use a different checkout for unrelated work. File-based tasks keep their
+existing storage and startup behavior.
+
+## Other operational records
 
 Registering a delegation stores its terms as plain text: project paths,
 the goal, allowed path entries, check paths with fingerprints, limits and

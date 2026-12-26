@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.3.0
+
+- Opt in to SQLite handoff with `"worktrees": true`. Pause at PR boundaries, bind a verified worktree of the same repository and resume by job ID. Session rotation remains independent of PRs.
+- Receive a scoped checkpoint on trusted session startup in the bound worktree. Review [what is stored and shared](PRIVACY.md#sqlite-worktree-handoff) before opting in.
+- Existing fixed-path delegations continue unchanged. Worktree handoff requires separate approval and cannot use a delegation.
+
 ## 4.2.0
 
 - Approve a bounded scope once with `delegate`, then let an agent start and resume tasks inside it. Paths, checks, hosts, runs and expiry are enforced on every start. See [advance approval](README.md#approve-bounded-work-in-advance).
