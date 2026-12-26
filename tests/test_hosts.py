@@ -6,6 +6,7 @@ from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -149,9 +150,11 @@ class LocalProvider(BaseHTTPRequestHandler):
                 events[1]["item"] = {"type": "function_call", "call_id": f"call_{index}",
                     "id": f"fc_{index}", "name": tool, "namespace": "mcp__clawket",
                     "arguments": json.dumps(args)}
+                if tool == "exec_command":
+                    del events[1]["item"]["namespace"]
             else:
                 events[1]["content_block"] = {"type": "tool_use", "id": f"toolu_{index}",
-                                               "name": "mcp__clawket__" + tool, "input": {}}
+                                               "name": tool if tool == "Bash" else "mcp__clawket__" + tool, "input": {}}
                 events[2]["delta"] = {"type": "input_json_delta", "partial_json": json.dumps(args)}
                 events[-2]["delta"]["stop_reason"] = "tool_use"
         data = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
@@ -416,6 +419,38 @@ else:
                     self.assertEqual(marker in data, cwd == second, (marker, proc.stderr[-500:]))
                 self.assertNotIn("PRIVATE_SOURCE", data)
                 self.assertNotIn("pinned.py", data)
+            # Start ordinary, opted-in clients in a real subproject. Only the
+            # trusted installed hook can register the launch in the fixture DB.
+            from clawket import interactive
+            directory = repo / "characters"
+            directory.mkdir()
+            cli = '"$CLAWKET_PYTHON" -I -B "$CLAWKET_SESSION_CLI"'
+            save = cli + " checkpoint --result CHECKED_LAYOUT --decision keep --next compare -- /usr/bin/true"
+            if host == "claude":
+                args = ["claude", "-p", "hello", "--tools", "Bash", "--allowedTools", "Bash"]
+            else:
+                args[3] = "workspace-write"
+                args[4:4] = ["-c", f'sandbox_workspace_write.writable_roots=["{base}"]']
+            for index in range(2):
+                server.requests = []
+                def interactive_reply(req):
+                    if index or len(server.requests) != 1:
+                        return "OK"
+                    return ("exec_command", {"cmd": save}) if host == "codex" else ("Bash", {"command": save})
+                server.reply = interactive_reply
+                launch = [sys.executable, "-I", "-B", interactive.__file__, "launch", *args]
+                proc = subprocess.run(launch, cwd=directory, text=True, input="", capture_output=True, timeout=40)
+                self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+                data = json.dumps(server.requests)
+                self.assertTrue("Clawket interactive session registered" in data, proc.stderr[-500:])
+                self.assertEqual("CHECKED_LAYOUT" in json.dumps(server.requests[0]), index == 1)
+                row = db.execute("SELECT id,host FROM interactive_sessions WHERE root=? ORDER BY id DESC",
+                                 (str(directory),)).fetchone()
+                self.assertEqual(row["host"], host)
+                if index == 0:
+                    count = db.execute("SELECT count(*) FROM interactive_checkpoints WHERE owner=?",
+                                       (row["id"],)).fetchone()[0]
+                    self.assertEqual(count, 1, proc.stderr[-850:] + str([v[:260] for v in data.split("function_call_output")[1:]]))
             server.reply = lambda req: '{"changes":{"report":"HEADER BODY"}}'
             self.assertEqual(runner.run(db, restore(db, job), "resume"), "review")
             self.assertEqual((second / "report").read_text(), "HEADER BODY")

@@ -48,7 +48,13 @@ def read_snapshot(*projects):
 
 
 def connect(*projects):
-    db = sqlite3.connect(database_path(*projects), isolation_level=None)
+    db = open_schema(*projects)
+    cleanup_backups(db)
+    return db
+
+
+def open_schema(*projects, timeout=5.0):
+    db = sqlite3.connect(database_path(*projects), isolation_level=None, timeout=timeout)
     db.row_factory = sqlite3.Row
     db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs (
@@ -85,7 +91,6 @@ def connect(*projects):
             terms TEXT NOT NULL, remaining INTEGER NOT NULL, expires REAL NOT NULL,
             revoked INTEGER DEFAULT 0, created TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
-    cleanup_backups(db)
     return db
 
 
