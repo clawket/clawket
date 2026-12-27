@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -P "${0%/*}" && pwd)
+read -r version < "$root/.python-version"
+python="python$version"
+if ! command -v "$python" >/dev/null; then
+    echo "Install $python and put it on PATH before running ./dev" >&2
+    exit 1
+fi
+exec "$python" -I -S -B "$root/tools/dev.py" "$@"
