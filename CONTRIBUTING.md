@@ -6,7 +6,7 @@ separate task worktree and branch from that release and target it with the
 task PR. Keep v3 maintenance separate.
 
 Check the diff and local links for documentation changes. Run
-`python3 tests/test_design.py` to replay the [session rules](docs/v4-session-handoff.md). For executable changes,
+`./dev tests/test_design.py` to replay the [session rules](docs/v4-session-handoff.md). For executable changes,
 test the affected user behavior through the real entry point. Include a denial or
 failure case and a recovery case when access or session ownership changes.
 Run fixtures in isolated storage. Report which hosts were exercised and any
@@ -14,9 +14,30 @@ untested assumptions. Preserve required checks and independent review.
 
 Follow [the release process](RELEASING.md) for promotion.
 
+## Development environment
+
+Run `./dev` first in each checkout. It prints the selected interpreter version
+and environment path. Install the stable CPython series in
+[.python-version](.python-version) with venv support and make its versioned
+executable available on PATH. For example, with uv already installed:
+
+```sh
+version=$(cat .python-version)
+uv python install "$version"
+export PATH="$(dirname "$(uv python find --managed-python "$version")"):$PATH"
+./dev
+```
+
+The launcher creates or verifies this checkout's `.local/dev-venv` without
+pip or system packages. It accepts Python arguments and keeps the current
+working directory. No activation is needed. Deactivate other environments
+first. If a checkout moved or its Python changed, inspect the reported path
+and move the old environment aside before retrying. Never share it between
+worktrees. Installed plugins still support Python 3.11+ without this launcher.
+
 ## Runtime checks
 
-Run `python3 -B -m unittest discover -s tests` from the checkout. With the
+Run `./dev -m unittest discover -s tests` from the checkout. With the
 two CLIs available, set `CLAWKET_TEST_HOSTS=1` on that command. The host test
 uses isolated settings and a loopback provider with synthetic replies. It
 checks handoff, previously verified output, host tool availability and refusal
@@ -29,7 +50,7 @@ Set `CLAWKET_TEST_CMUX=1` on a machine running cmux to test resume with a
 synthetic host in a new unfocused workspace. The test closes its own
 workspace after checking the job and surface IDs.
 
-Build into a new ignored path using `python3 tools/package.py .local/tmp/market`.
+Build into a new ignored path using `./dev tools/package.py .local/tmp/market`.
 Check each marketplace and plugin in an isolated profile. Never install the
 candidate over an active v3 profile for testing.
 
