@@ -15,18 +15,23 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Verify the development environment
+        run: ./dev
       - name: Check the change for whitespace errors
         run: git diff --check HEAD^ HEAD
       - name: Run session design and runtime regressions
-        run: python3 -B -m unittest discover -s tests
+        run: ./dev -m unittest discover -s tests
       - name: Package both local marketplaces
         run: |
-          python3 tools/package.py "$RUNNER_TEMP/clawket-market"
+          ./dev tools/package.py "$RUNNER_TEMP/clawket-market"
           cd "$RUNNER_TEMP/clawket-market/plugins/clawket"
-          python3 -B -m clawket --help
+          "$GITHUB_WORKSPACE/dev" -m clawket --help
       - name: Check local documentation links
         run: |
-          python3 - <<'PY'
+          ./dev - <<'PY'
           from pathlib import Path
           import re
           for page in [*Path('.').glob('*.md'), *Path('docs').rglob('*.md')]:
@@ -35,3 +40,10 @@ jobs:
                   if path and '://' not in path and not (page.parent / path).exists():
                       raise SystemExit(f'{page}: missing {path}')
           PY
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Smoke test the packaged CLI on the minimum supported Python
+        run: |
+          cd "$RUNNER_TEMP/clawket-market/plugins/clawket"
+          python3.11 -B -m clawket --help

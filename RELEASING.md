@@ -19,7 +19,7 @@ the Git marketplace. The old component workflow no longer runs.
    build into a new directory with full object IDs.
 
 ```sh
-python3 -B tools/release.py "$PROMOTED_COMMIT" "$REVIEWED_TREE" .local/output/release
+./dev tools/release.py "$PROMOTED_COMMIT" "$REVIEWED_TREE" .local/output/release
 (cd .local/output/release && shasum -a 256 -c SHA256SUMS)
 ```
 

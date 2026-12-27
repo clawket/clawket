@@ -35,9 +35,13 @@ If the change is to the harness alone, verify the affected setup from a fresh se
 
 ## Clawket v4
 
+Run `./dev` at the worktree root before development or verification.
+Follow [environment setup](../../../CONTRIBUTING.md#development-environment)
+on failure. Use this launcher for checks and packaging.
+
 Start from the [session rules](../../../docs/v4-session-handoff.md).
 For a change to ownership, tool permissions or handoff, reproduce the failing
-transition in `tests/test_design.py`, then run `python3 tests/test_design.py`
+transition in `tests/test_design.py`, then run `./dev tests/test_design.py`
 from the Git root. The table models the required decisions. Once an adapter
 exists, verify the resulting side effects and recovery in an isolated host
 before claiming that the host enforces those decisions.
